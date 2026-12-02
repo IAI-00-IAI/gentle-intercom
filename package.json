@@ -1,11 +1,11 @@
 {
-  "name": "pi-intercom",
+  "name": "gentle-intercom",
   "version": "0.19.0",
   "license": "MIT",
   "type": "module",
   "main": "index.ts",
   "bin": {
-    "pi-intercom": "cli.mjs"
+    "gentle-intercom": "cli.mjs"
   },
   "files": [
     "attachment-freshness.ts",

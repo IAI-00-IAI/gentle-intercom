@@ -399,7 +399,7 @@ test("runCli exits 1 with usage text for bad arguments", async () => {
   assert.equal(client.registrations.length, 0);
 });
 
-test("packed artifact contains an executable pi-intercom bin and its runtime modules", () => {
+test("packed artifact contains an executable gentle-intercom bin and its runtime modules", () => {
   const temp = mkdtempSync(join(process.cwd(), ".pi-intercom-pack-"));
   const cache = join(temp, "npm-cache");
   const extracted = join(temp, "extracted");
@@ -431,12 +431,12 @@ test("packed artifact contains an executable pi-intercom bin and its runtime mod
 
     const packageRoot = join(extracted, "package");
     const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { bin?: Record<string, string> };
-    assert.equal(manifest.bin?.["pi-intercom"], "cli.mjs");
+    assert.equal(manifest.bin?.["gentle-intercom"], "cli.mjs");
     const executable = join(packageRoot, "cli.mjs");
     assert.notEqual(statSync(executable).mode & 0o111, 0);
     const smoke = spawnSync(executable, [], { cwd: packageRoot, encoding: "utf8" });
     assert.equal(smoke.status, 1);
-    assert.match(smoke.stderr, /usage: pi-intercom/);
+    assert.match(smoke.stderr, /usage: gentle-intercom/);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
