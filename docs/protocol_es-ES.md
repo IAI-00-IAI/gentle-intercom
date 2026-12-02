@@ -287,7 +287,12 @@ Cambiar la membresía reinicia el túnel para todos.
 ```
 
 **Una lista sin poner está abierta, no cerrada.** Cualquier despliegue que olvide el flag
-admite cualquier clave. Merece revisarse en lo que arranque el túnel hoy.
+admite cualquier clave.
+
+**Arreglado desde que se escribió esto** (`gentle-companion` `5ea264f`, "never start the
+tunnel with an open door"): `serve_args` no pasaba `--allow` en absoluto y ahora pasa `none`
+por defecto cuando no hay lista. **Cerrar por defecto es la dirección correcta** — el modo de
+fallo de "olvidé configurarlo" pasa de "entran todos" a "no entra nadie".
 
 Así que la identidad no puede venir del transporte. **Quien implemente federación tiene que
 decir cómo un peer demuestra quién es**, y no puede ser una cabecera.
@@ -311,9 +316,16 @@ Toda afirmación de este documento lleva `fichero:línea` o el comando que la pr
 no está verificado lleva `[?]`.** Una frase plausible sin medición es el defecto que este
 equipo se pasó una semana persiguiendo.
 
-**Verificado aquí:** cada `fichero:línea` de §2, leyendo el fichero en el commit `810815e`.
-Las líneas se movieron durante el renombrado — `spawn.ts:213` era `212`, `index.ts:751` era
-`750`, `index.ts:942` era `939` — y se re-comprobaron en vez de copiarse.
+**Verificado aquí:** cada `fichero:línea` de §2, leyendo el fichero en el commit
+`810815e`. **Tres de los números que recordaba ya estaban desplazados** — tenía 212, 750 y 939
+donde el árbol tiene 213, 751 y 942 — y se re-midieron contra el fichero en vez de copiarse.
+
+**Y la causa importa, porque se reproduce en cualquier proyecto.** No se desplazaron con el
+renombrado: ese tocó `cli.ts` y `package.json` y **ni una línea** de `broker/spawn.ts` ni
+`index.ts`. **Se desplazaron con un commit anterior a esos mismos ficheros** — mío, y podría
+haber sido de cualquiera. Así que la regla no es *"comprueba si tocaste algo"*. **La regla es
+"re-mide siempre, porque no controlas todo lo que toca el fichero."** Un número de línea no es
+un invariante. La afirmación de §2.3 sí.
 
 **`[?]` abierto en este documento:** si `cross-machine-*.ts` funciona entre dos máquinas
 reales (§3). Nada más.

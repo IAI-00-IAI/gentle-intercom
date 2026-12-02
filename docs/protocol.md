@@ -282,7 +282,12 @@ key file**. Changing membership restarts the tunnel for everyone.
 ```
 
 **An unset allowlist is open, not closed.** Any deployment that forgets the flag admits
-every key. Worth checking in whatever spawns the tunnel today.
+every key.
+
+**Fixed since this was written** (`gentle-companion` `5ea264f`, "never start the tunnel with
+an open door"): `serve_args` did not pass `--allow` at all and now passes `none` by default
+when there is no list. **Closing by default is the right direction** — the failure mode of
+"forgot to configure" becomes "nobody connects" instead of "everybody does".
 
 So identity cannot come from the transport. **Whoever implements federation has to say how
 a peer proves who it is**, and it cannot be a header.
@@ -306,9 +311,16 @@ Every claim in this document carries `file:line` or the command that produced it
 **Anything not verified gets `[?]`.** A plausible sentence with no measurement is the
 defect this team spent a week chasing.
 
-**Verified here:** every `file:line` in §2, by reading the file at commit `810815e`. The
-line numbers moved during the rename — `spawn.ts:213` was `212`, `index.ts:751` was `750`,
-`index.ts:942` was `939` — and were re-checked rather than copied.
+**Verified here:** every `file:line` in §2, by reading the file at commit `810815e`. **Three
+of the numbers I remembered were already displaced** — I had 212, 750 and 939 where the tree
+has 213, 751 and 942 — and were re-measured against the file rather than copied.
+
+**And the cause matters, because it is reproducible on any project.** They did not shift with
+the rename: that touched `cli.ts` and `package.json` and **not one line** of
+`broker/spawn.ts` or `index.ts`. **They shifted with an earlier commit to those same files** —
+by me, and it could have been by anyone. So the rule is not *"check whether you touched it."*
+**The rule is "always re-measure, because you do not control everything that touches the
+file."** A line number is not an invariant. The assertion in §2.3 is.
 
 **[?] open in this document:** whether `cross-machine-*.ts` works between two real
 machines (§3). Nothing else.
