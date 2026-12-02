@@ -5,8 +5,8 @@ title: "El protocolo de gentle-intercom y sus cinco defectos"
 description: "Qué se dicen el broker y el cliente, y los cinco defectos encontrados en ese contrato. Cada uno con el síntoma tal como se observó, el mecanismo en fichero:línea, el arreglo, y el test que falla si se revierte."
 tags: [intercom, protocol, defects, broker]
 status: draft
-author: ORQ
-filled_in_by: "process:sofy-session-01a20924"
+author: "process:sofy-session-01a20924"
+outline_by: ORQ
 generated:
   by: "process:sofy-session-01a20924"
   at: 2026-12-02T22:00:00+01:00

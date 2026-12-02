@@ -5,8 +5,8 @@ title: "gentle-intercom protocol and its five defects"
 description: "What the broker and the client say to each other, and the five defects found in that contract. Each one with the symptom as observed, the mechanism at file:line, the fix, and the test that fails if it is reverted."
 tags: [intercom, protocol, defects, broker]
 status: draft
-author: ORQ
-filled_in_by: "process:sofy-session-01a20924"
+author: "process:sofy-session-01a20924"
+outline_by: ORQ
 generated:
   by: "process:sofy-session-01a20924"
   at: 2026-12-02T22:00:00+01:00
