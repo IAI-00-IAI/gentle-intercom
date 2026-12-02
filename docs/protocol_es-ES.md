@@ -1,102 +1,319 @@
 ---
 okf_version: "0.2"
 type: Reference
-title: "Protocolo de gentle-intercom y sus cinco defectos"
-description: "Lo que se dicen el broker y el cliente, y los cinco defectos hallados en ese contrato. Lo escribe quien los arregló; aquí está la estructura, el contenido es suyo."
+title: "El protocolo de gentle-intercom y sus cinco defectos"
+description: "Qué se dicen el broker y el cliente, y los cinco defectos encontrados en ese contrato. Cada uno con el síntoma tal como se observó, el mecanismo en fichero:línea, el arreglo, y el test que falla si se revierte."
 tags: [intercom, protocol, defects, broker]
-status: outline-for-author
+status: draft
 author: ORQ
-generated: 2026-12-02
+filled_in_by: "process:sofy-session-01a20924"
+generated:
+  by: "process:sofy-session-01a20924"
+  at: 2026-12-02T22:00:00+01:00
+source:
+  - "gentle-intercom @ 810815e, leído y medido en ricardo-HP-Xubuntu"
+  - "pi_intercom/fork-nicobailon @ 1df51f5 (el arreglo del adjunto)"
 ---
 
-# gentle-intercom: protocol and defects
+# gentle-intercom: protocolo y defectos
 
-> **This file is an outline, not a document.** The structure is here so the content can be
-> written once, by the person who fixed the defects. Filling it in is SOFY's job.
->
-> **Why her and not the coordinator:** she found the five defects by reading the code and
-> measuring. A summary written by someone else is a summary of a summary, and the
-> `fichero:línea` references are the only part of this document that has value.
+## 0. Qué es un protocolo y qué es un nombre
 
-## 0. What is a protocol and what is a name
-
-The package is `gentle-intercom`. **The wire protocol is still `pi-intercom`, version 1.**
+El paquete es `gentle-intercom`. **El protocolo en el cable sigue siendo `pi-intercom`,
+versión 1.**
 
 ```
 broker/paths.ts:8    INTERCOM_PROTOCOL_NAME = "pi-intercom"
-broker/paths.ts:70   Windows named pipe: \\.\pipe\pi-intercom-<agentDir>
+broker/paths.ts:70   named pipe de Windows: \\.\pipe\pi-intercom-<agentDir>
 ```
 
-Renaming those would stop the running brokers answering the running clients. **That is a
-separate decision, taken when the sessions restart.** Anyone reading this must not conclude
-the rename was incomplete: **it was deliberately partial.**
+Renombrar esos dos dejaría a los brokers vivos sin responder a los clientes vivos. **Es una
+decisión aparte, que se toma cuando se reinicien las sesiones.** Quien lea esto no debe
+concluir que el renombrado quedó a medias: **fue parcial a propósito.**
 
-## 1. The handshake
+## 1. El handshake
 
-<!-- SOFY: how a client finds the broker, and what it checks before trusting it. -->
+Un cliente no conecta a un puerto fijo. Lee el endpoint del broker desde el directorio del
+intercom — una ruta de socket Unix en Linux, un fichero de puerto cuando TCP está
+habilitado — y si ninguno responde, arranca uno.
 
-The relevant check is `broker/spawn.ts:77`: a broker is reused only when its health reply
-carries the expected `protocol` and `version`. **A different protocol starts a second
-broker instead of hijacking the first.** That is why a rename can coexist with the old
-channel.
-
-## 2. The five defects
-
-<!-- SOFY: one section per defect. For each: the symptom as observed, the mechanism with
-     file:line, the fix, and the test that would fail if the fix were reverted. -->
-
-**2.1 Reused PID.**
-<!-- identity by process start time, not by number -->
-
-**2.2 The blocked flag with no key.**
-<!-- sessionHeldBlocked cleared only by a successful connection -->
-
-**2.3 The three cleanups.**
-<!-- the invariant that ties them -->
-
-**2.4 The spawn lock, both directions.**
-<!-- why one direction was not enough -->
-
-**2.5 The attachment oracle.**
-<!-- attachment-freshness.ts: absolute paths, hashing, and the symlink case -->
-
-## 3. Cross-machine, which already exists
-
-<!-- SOFY: what cross-machine-*.ts does today, and what it does NOT do. This matters
-     because the federation designs assume it can be extended, and that assumption has
-     not been measured. -->
-
-The three modules and their three test files exist. **Neither of us has run them between
-two real machines.**
-
-## 4. What does not exist yet
-
-**Federation.** No `peers/`, no level, no handshake over the tunnel. The three designs are
-in `gentle-companion/docs/federation-design*.md` and are **designs, not code**.
-
-**One measured fact that shapes any federation work here:**
+Lo que comprueba antes de fiarse de un broker existente es la respuesta de salud:
 
 ```
-TAILCAT_PEER_KEY does not reach a proxied port.
-Measured twice, independently: KEY=NULL;ADDR=NULL and PEER_KEY=<absent>.
+broker/spawn.ts:77   reutiliza solo cuando la respuesta lleva el `protocol` y `version` esperados
 ```
 
-So identity cannot come from the transport. **Whoever writes §4 has to say how a peer
-proves who it is**, and it cannot be a header.
+**Un protocolo distinto arranca un segundo broker en vez de secuestrar el primero.** Eso es
+exactamente por lo que el renombrado de §0 puede convivir con el canal viejo: el broker vivo
+responde `pi-intercom/1`, y se le sigue reutilizando hasta que las sesiones reinicien.
 
-## 5. Six lines that prevent the failure we already had
+## 2. Los cinco defectos
 
-<!-- SOFY: keep this section. It is the cheapest thing in the document. -->
+### 2.1 PID reutilizado — la identidad no es un número
+
+**Síntoma, tal como se observó.** El broker no arrancaba en absoluto. Ni lento, ni degradado:
+`spawn` encontraba un fichero de lock, preguntaba si el PID registrado seguía vivo, le decían
+que sí, y concluía que ya había un broker corriendo. No lo había. El PID lo había reutilizado
+un proceso sin relación. El canal no existía y no había forma de saberlo desde dentro,
+porque el canal es lo que lo habría dicho.
+
+**Mecanismo.**
 
 ```
-Without npm install the broker does not start, and the CLI dies with
-ERR_MODULE_NOT_FOUND. That reads as "intercom is down" and is not: it is a
-missing dependency after a fresh clone. Say it before the reader debugs a
-working system.
+broker/spawn.ts:213    process.kill(pid, 0)
 ```
 
-## 6. Verified, and not
+`kill(pid, 0)` responde *"¿algún proceso tiene este número?"*. La pregunta era *"¿el proceso
+que escribió este lock sigue siendo el mismo proceso?"*. Dos preguntas distintas, y el
+instrumento contestó bien la primera — que es por lo que parecía funcionar.
 
-Every claim in this document carries `file:line` or the command that produced it.
-**Anything not verified gets `[?]`.** A plausible sentence with no measurement is the
-defect this team spent a week chasing.
+Una segunda forma de mentir, encontrada al escribir el arreglo: `kill(pid, 0)` **tiene éxito
+sobre un zombi** (estado `Z`), que ya ha salido y solo espera ser recolectado.
+
+**Arreglo.** El lock ya guardaba un PID y una marca de tiempo; ahora guarda una tercera
+línea, la hora de arranque del proceso:
+
+```
+broker/spawn.ts:274    `${process.pid}\n${Date.now()}\n${processIdentity(process.pid)?.start ?? ""}\n`
+broker/spawn.ts:316    const identity = processIdentity(pid);
+broker/process-identity.ts:39   processIdentity(pid)  → lee /proc/PID/stat
+```
+
+`processIdentity` lee el campo 22 de `/proc/PID/stat` (hora de arranque en ticks) y el estado
+del campo 3, rechazando `Z`, `X` y `x`. Los locks escritos por versiones anteriores no
+llevan hora de arranque y caen al chequeo por antigüedad, así que el cambio es compatible
+hacia atrás.
+
+**El test que falla al revertir:** `broker/spawn-lock.test.ts`. Ejercita la decisión contra
+ficheros de lock reales y datos reales de `/proc` en las dos direcciones — PID vivo con
+ticks que coinciden **no** es obsoleto, PID vivo con ticks distintos **sí**. Si el arreglo
+volviera a `kill(pid, 0)`, el segundo caso diría "vivo" y el test falla.
+
+### 2.2 La bandera sin llave
+
+**Síntoma, tal como se observó.** Tras reiniciar el broker, dos agentes desaparecieron del
+canal y volvieron solo cuando se les escribió desde fuera. Estaban corriendo, su extensión
+estaba cargada, y nada reportaba un error.
+
+**Mecanismo.** Cuatro líneas, y el bloqueo está en el orden entre ellas:
+
+```
+index.ts:1675-1676   if (sessionHeldBlocked) return;  ... sessionHeldBlocked = true
+index.ts:751         let sessionHeldBlocked = false;
+index.ts:1659        sessionHeldBlocked = false;      // solo tras una conexión CON ÉXITO
+```
+
+**El candado se abre con una llave que exige estar dentro.** La bandera se activa cuando otro
+proceso retiene el id de sesión, y se limpia solo tras una conexión con éxito — pero la
+reconexión está deshabilitada mientras la bandera está puesta. Sin tráfico no hay conexión;
+sin conexión no se limpia nunca. **Un conflicto de identidad transitorio se volvió ausencia
+permanente.**
+
+**Arreglo.** Un tope de reloj de 60 s, derivado y no elegido:
+
+```
+index.ts:942    const backoffMs = [1000, 2000, 5000, 10000, 30000];
+index.ts:753    let sessionHeldSinceMs: number | null = null;
+index.ts:1652   if (sessionHeldBlocked) { ... blockedSinceMs: sessionHeldSinceMs ... }
+```
+
+Por debajo de 30 s el reclaim dispararía *entre* pasos del backoff; dos rampas completas del
+backoff del propio cliente dejan que el camino normal agote sus intentos primero, y está
+anclado a dos latidos de liveness. **El presupuesto sale de la temporización del propio
+protocolo, no de un número redondo.**
+
+**El test que falla al revertir:** `broker/session-reclaim.test.ts`, con `nowMs` inyectado.
+Comprueba la decisión en 0 s, 30 s y 59 s (espera) y en 60 s y 61 s (reclaim), y que calla
+cuando `blockedSinceMs` es null.
+
+### 2.3 Las tres limpiezas — y el invariante que las une
+
+**Síntoma, tal como se observó.** Ninguno directamente: este se encontró preguntando qué
+haría el arreglo de 2.2 si se aplicara a medias. El fallo que evita es una **tormenta de
+reconexión**.
+
+**Mecanismo.** La bandera se limpia en tres sitios, y cada limpieza debe limpiar también la
+marca de tiempo contra la que se juzga:
+
+```
+index.ts:1659    sessionHeldBlocked = false;
+index.ts:1720    sessionHeldBlocked = false;
+index.ts:2159    sessionHeldBlocked = false;
+```
+
+**Si una limpieza deja atrás `sessionHeldSinceMs`**, el siguiente bloqueo arranca con una
+marca ya en el pasado, el presupuesto de 60 s se satisface al instante, y el reclaim dispara
+en cada tick. Ni los tests puros ni `intercom status` lo cazarían: el canal funcionaría,
+ruidosamente.
+
+**El invariante.** `sessionHeldBlocked === false` implica `sessionHeldSinceMs === null`.
+Todo sitio que limpia uno limpia el otro.
+
+**El test que falla al revertir:** `broker/reclaim-wiring.test.ts`. `index.ts` es una
+extensión viva cuyas dependencias vienen del harness, así que no se puede importar en un
+test; este lee el código y afirma el invariante de forma estructural. **Verificado en las dos
+direcciones: pasa con el código actual y falla cuando se quita una de las limpiezas.** Un
+test estructural que solo pasa es decoración.
+
+### 2.4 El lock de arranque, en las dos direcciones
+
+**Por qué una dirección no bastaba.** Marcar un lock como obsoleto es la dirección que
+desbloquea; marcarlo como vivo es la que protege. Un chequeo que solo contestara "obsoleto"
+dejaría correr dos brokers contra el mismo socket y se pelearían por él.
+
+```
+A. PID vivo, ticks correctos        → NO obsoleto  (si no, dos brokers compiten)
+B. PID vivo, ticks distintos        → obsoleto     (el fallo de campo del PID reutilizado)
+C. no existe ese PID                → obsoleto
+D. sin tercera línea (lock viejo)   → chequeo por edad, como antes
+```
+
+**B es el fallo de campo**, y es el que resulta invisible sin la tercera línea: el lock
+parece vivo porque el número existe.
+
+**El test que falla al revertir:** `broker/spawn-lock.test.ts` cubre los cuatro, y además se
+ejecutó contra el árbol instalado: un lock con el PID real del broker y ticks divergentes se
+lee obsoleto; el mismo lock con ticks coincidentes se lee vivo.
+
+### 2.5 El oráculo del adjunto — rutas, hashing, y el symlink
+
+**Síntoma, tal como se observó.** Ninguno en campo. Este se encontró leyendo
+`attachment-freshness.ts` durante una auditoría de seguridad, y es el único defecto de este
+documento que nunca se vio ocurrir.
+
+**Mecanismo.**
+
+```
+attachment-freshness.ts:26-27 (antes del arreglo)
+  return attachment.type === "file" && isAbsolute(attachment.name)
+    ? attachment.name : undefined;
+```
+
+Los adjuntos nunca se escriben a disco — la forma en el cable es `{type, name, content}` en
+memoria — así que no hay traversal al escribir. **Pero sí hay una lectura, y el peer es
+dueño de la ruta.** Un peer que enviara `{type: "file", name: "<cualquier ruta absoluta>"}`
+hacía que el receptor **abriera esa ruta y la hasheara**, y el digest vuelve en el adjunto.
+
+**Lo que se filtra es el digest, no el contenido**: un oráculo de sí/no. Manda un candidato,
+compara hashes, averigua si un fichero que el propietario puede leer coincide. Dentro de un
+uid se queda en el perímetro del socket. **Por ssh no** — el mensaje llega por un transporte
+autenticado, así que un peer de otra máquina podía sondear ficheros del host receptor. Esa es
+la frontera que el socket `0600` no cubre.
+
+**Arreglo** (`1df51f5`): el pin se confina al workspace.
+
+```
+attachment-freshness.ts:47   isPinnablePath(file, workspace)
+attachment-freshness.ts:48   if (!isAbsolute(file) || !isAbsolute(workspace)) return false
+attachment-freshness.ts:61-62   realpathSync en los dos extremos
+```
+
+`isAbsolute` por sí solo no habría bastado: **un confinamiento que solo mira la ruta escrita
+no confina nada.** Un symlink dentro del workspace apuntando a `/etc/hostname` pasa un
+chequeo de `isAbsolute` y se escapa. Los dos extremos se resuelven con `realpath`, así que el
+enlace resuelve a su destino y la comparación es contra la ubicación real.
+
+Los llamadores no pasan workspace y caen a `process.cwd()`, que para un agente es su propio
+`WorkingDirectory`. Verificado: `systemctl show ai-agent-coder -p WorkingDirectory` es
+`/srv/ai-agents/coder/work`.
+
+**Los tests que fallan al revertir:** `attachment-freshness.test.ts`, diez. Los tres que
+importan:
+
+```
+ruta absoluta fuera del workspace      → sin digest
+symlink dentro apuntando fuera         → rechazado
+ruta del peer con digest inventado     → la etiqueta calla, la ruta nunca se abre
+```
+
+**El caso del symlink es el que un revisor no vería**, y por eso tiene su propio test.
+
+## 3. Cross-machine, que ya existe
+
+Existen tres módulos y tres ficheros de test:
+
+```
+cross-machine-transport.ts      construye la invocación ssh y el envelope
+cross-machine-discovery.ts      encuentra peers y agentes en ellos
+cross-machine-envelope.ts       la forma en el cable
+```
+
+**Lo que hacen, por lectura (no por ejecución):**
+
+- **El mensaje nunca entra en la línea de comando.** El envelope es el **argumento de stdin**
+  (`cross-machine-transport.ts:114`), así que el texto del peer no puede escaparse de un argv
+  en el que no está.
+- **El host pasa por lista blanca antes de usarse:** `SSH_HOST = /^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/`
+  (`cross-machine-discovery.ts:40`, aplicada en `:191`). Sin espacio, sin `;`, sin `$`, sin
+  `-` inicial — así que `-oProxyCommand` y el encadenado de comandos nunca llegan a `ssh`.
+- **El comando remoto tiene su propio chequeo de caracteres de control**
+  (`cross-machine-transport.ts:105`), con un comentario diciendo que SSH interpreta esa
+  cadena.
+- **El descubrimiento es local, no de red:** las máquinas salen de `herdr machine list`
+  (`cross-machine-discovery.ts:57-61`), una lista configurada. **Ni mDNS, ni broadcast, ni
+  multicast en ningún sitio fuera de `node_modules`** — así que un host no puede anunciarse
+  como peer; lo añade un operador.
+- **Los envelopes van marcados `trust: "ssh-asserted"`** (`cross-machine-transport.ts:112`).
+
+**Lo que NO hacen, y es la parte que importa para federación:**
+
+- **`trust: "ssh-asserted"` no es una frontera de seguridad.** ssh autentica el *host*; el
+  broker remoto sigue sin autenticación de cliente (`broker/broker.ts:78`, una pista
+  autoafirmada). Un host remoto comprometido puede hablar como cualquier agente de allí.
+- **`[?]` Ninguno de los dos los ha ejecutado entre dos máquinas reales.** Todo lo anterior
+  está leído del código. Los diseños de federación asumen que esta capa se puede extender, y
+  **ese supuesto no se ha medido.**
+
+## 4. Lo que todavía no existe
+
+**Federación.** No hay `peers/`, ni nivel, ni handshake sobre el túnel. Los tres diseños
+están en `gentle-companion/docs/federation-design*.md` y son **diseños, no código**.
+
+**Un hecho medido que condiciona cualquier trabajo de federación aquí:**
+
+```
+TAILCAT_PEER_KEY no llega a un puerto proxeado.
+Medido tres veces, de forma independiente: KEY=NULL;ADDR=NULL y PEER_KEY=<absent>.
+```
+
+Confirmación leyendo la CLI del propio túnel: `tailcat serve --help` documenta `--allow`
+como argumento de arranque, y **no hay recarga, ni SIGHUP, ni fichero de claves releíble**.
+Cambiar la membresía reinicia el túnel para todos.
+
+**Y una cosa encontrada en la misma línea, que no tiene que ver con federación:**
+
+```
+--allow STRING   … If empty, all clients are allowed.
+```
+
+**Una lista sin poner está abierta, no cerrada.** Cualquier despliegue que olvide el flag
+admite cualquier clave. Merece revisarse en lo que arranque el túnel hoy.
+
+Así que la identidad no puede venir del transporte. **Quien implemente federación tiene que
+decir cómo un peer demuestra quién es**, y no puede ser una cabecera.
+
+## 5. Seis líneas que evitan el fallo que ya tuvimos
+
+```
+Sin npm install el broker no arranca, y la CLI muere con ERR_MODULE_NOT_FOUND.
+Eso se lee como "el intercom está caído" y no lo es: es una dependencia que
+falta tras un clon nuevo. Decirlo antes de que el lector depure un sistema que
+funciona.
+```
+
+**Y la misma forma un nivel más abajo:** el 2026-11-27 el canal se cayó porque el directorio
+de dependencias no tenía `tsx`. El síntoma era un canal que no existía, reportado por el
+canal que no existía.
+
+## 6. Lo verificado, y lo que no
+
+Toda afirmación de este documento lleva `fichero:línea` o el comando que la produjo. **Lo que
+no está verificado lleva `[?]`.** Una frase plausible sin medición es el defecto que este
+equipo se pasó una semana persiguiendo.
+
+**Verificado aquí:** cada `fichero:línea` de §2, leyendo el fichero en el commit `810815e`.
+Las líneas se movieron durante el renombrado — `spawn.ts:213` era `212`, `index.ts:751` era
+`750`, `index.ts:942` era `939` — y se re-comprobaron en vez de copiarse.
+
+**`[?]` abierto en este documento:** si `cross-machine-*.ts` funciona entre dos máquinas
+reales (§3). Nada más.
