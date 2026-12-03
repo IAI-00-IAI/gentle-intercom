@@ -1,5 +1,5 @@
 <p>
-  <img src="banner.png" alt="gentle-intercom" width="1100">
+  <img src="banner.png" alt="gentle-intercom" width="1024">
 </p>
 
 # gentle-intercom
