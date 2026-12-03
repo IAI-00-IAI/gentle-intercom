@@ -11,7 +11,7 @@ generated:
   by: "process:sofy-session-01a20924"
   at: 2026-12-02T22:00:00+01:00
 source:
-  - "gentle-intercom @ 810815e, leído y medido en ricardo-HP-Xubuntu"
+  - "gentle-intercom @ 810815e, leído y medido en el host de desarrollo"
   - "pi_intercom/fork-nicobailon @ 1df51f5 (el arreglo del adjunto)"
 ---
 

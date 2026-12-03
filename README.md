@@ -32,7 +32,7 @@ Each pi session that has `gentle-intercom` loaded and enabled connects to a tiny
 Forgejo and installed from the working tree.
 
 ```bash
-git clone http://192.168.2.11:3000/IAI_00_IAI/gentle-intercom.git
+git clone https://github.com/IAI-00-IAI/gentle-intercom.git
 cd gentle-intercom
 npm install          # REQUIRED. Without it the broker does not start and the
                      # channel fails with ERR_MODULE_NOT_FOUND, which reads as
