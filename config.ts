@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { hostname } from "os";
 import { getIntercomDirPath } from "./broker/paths.ts";
+import { readPeerLevels, type PeerLevelEntry } from "./broker/peer-levels.ts";
 import { defaultMachineName } from "./cross-machine-envelope.ts";
 
 const DEFAULT_ASK_TIMEOUT_MS = 10 * 60 * 1000;
@@ -89,6 +90,15 @@ export interface IntercomConfig {
   crossMachine: CrossMachineConfig;
 
   herdr: HerdrConfig;
+
+  /**
+   * What each peer may do to this node, by exact name.
+   *
+   * A peer that is not listed is `read` -- no interruption. The list is explicit and
+   * keyed by name, with no wildcards: a list that can be generalized generalizes
+   * itself, and the default has to fail closed.
+   */
+  peerLevels: PeerLevelEntry[];
 }
 
 export function getConfigPath(intercomDir: string = getIntercomDirPath()): string {
@@ -104,6 +114,7 @@ const defaults: IntercomConfig = {
   enabled: true,
   replyHint: true,
   toolExposure: "direct",
+  peerLevels: [],
   crossMachine: {
     machineName: defaultMachineName(hostname()),
     remoteCommand: "pi-intercom",
@@ -238,6 +249,13 @@ export function loadConfig(): IntercomConfig {
         }
         config.crossMachine.remoteCommand = crossMachine.remoteCommand.trim();
       }
+    }
+
+    if (Object.hasOwn(parsedConfig, "peerLevels")) {
+      // `readPeerLevels` drops anything unusable, which falls the peer back to `read`.
+      // Throwing here would refuse to start over one bad line; dropping grants nothing
+      // stronger than the entry asked for, which is the safe direction.
+      config.peerLevels = readPeerLevels(parsedConfig.peerLevels);
     }
 
     if (Object.hasOwn(parsedConfig, "herdr")) {

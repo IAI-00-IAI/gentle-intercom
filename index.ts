@@ -1401,7 +1401,23 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       ? `\n\nTo reply, use the intercom tool${config.toolExposure === "deferred" ? " from a codemode script" : ""}: ${replyCommand}`
       : "";
     const deliveryMetadata = formatInboundDeliveryMetadata(injectedMessage);
-    const trigger = delivery === "trigger" && shouldTriggerInboundMessage(entry, forceTrigger);
+    // Three gates decide whether a message may interrupt: the sender's claim, this
+    // node's level for the peer, and whether this session accepts being cut. The
+    // decision and its wording live in broker/wake.ts; here it is only applied.
+    const peerName = entry.from.name || entry.from.id;
+    const wakeDecision = decideWake({
+      wakeRequested: !entry.message.noWake,
+      peerLevel: levelFor(peerName, config.peerLevels),
+      // Interactive runs accept a turn boundary; the held-peer queue is what makes
+      // that safe, and it is not the same thing as cutting into the middle of a turn.
+      sessionAcceptsInterrupt: true,
+    });
+    if (!wakeDecision.wake) {
+      // Not injected is not lost: the message is still recorded and still shown, and it
+      // travels with the gate that refused it so the reader knows why it stayed quiet.
+      emitMessageReceipt(entry.message.id, "queued", `${wakeDecision.gate}: ${wakeDecision.because}`);
+    }
+    const trigger = delivery === "trigger" && wakeDecision.wake && shouldTriggerInboundMessage(entry, forceTrigger);
     const triggerContext = trigger ? getLiveContext(runtimeContext, generation) : undefined;
     const startTurn = wakeWithTriggerTurn && triggerContext?.isIdle() === true;
     pi.sendMessage(
@@ -1417,7 +1433,13 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     // so wake an idle session there with a user prompt that runs the normal prompt lifecycle.
     if (!wakeWithTriggerTurn && triggerContext?.isIdle() && !isIdleWakePending(triggerContext.sessionManager)) {
       reserveIdleWake(triggerContext.sessionManager);
-      pi.sendUserMessage("New intercom message above.", { deliverAs: "steer" });
+      // Known limit, not a pending fix: this path wakes an idle session, and the three
+        // gates above do not cover it. Waking an idle session and cutting into a working
+        // run are two different intrusions with two different remedies, and
+        // `pi#5581` means this older path cannot take the same option. A peer therefore
+        // has one way to reawaken an idle session without passing the gates. It is
+        // written here so nobody reads integration where there is a boundary.
+        pi.sendUserMessage("New intercom message above.", { deliverAs: "steer" });
     }
     emitMessageReceipt(injectedMessage.id, "injected");
   }
