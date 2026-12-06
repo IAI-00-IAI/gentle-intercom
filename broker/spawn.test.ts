@@ -112,7 +112,12 @@ test("spawnBrokerIfNeeded includes stderr from default broker startup failures",
     writeFileSync(fakeTsxLoader, "process.stderr.write('fake tsx failed\\n'); process.exit(1);\n");
 
     const sourceDir = path.dirname(fileURLToPath(import.meta.url));
-    for (const fileName of ["spawn.ts", "framing.ts", "paths.ts"]) {
+    // Every module `spawn.ts` imports at load time has to be here: the copy is closed,
+      // so a module missing from this list fails as ERR_MODULE_NOT_FOUND rather than as
+      // the startup failure this test is about. `process-identity.ts` was missing before
+      // capability negotiation existed; `capabilities.ts` joined when spawn began reading
+      // what a peer announces.
+      for (const fileName of ["spawn.ts", "framing.ts", "paths.ts", "process-identity.ts", "capabilities.ts"]) {
       cpSync(path.join(sourceDir, fileName), path.join(brokerDir, fileName));
     }
 

@@ -24,6 +24,15 @@ import { ExtensionStateManager } from "./extension-state.ts";
 import { assertNoLiveBroker } from "./runtime-claim.ts";
 import { resolveHerdrLocations } from "../herdr-location.ts";
 
+/**
+ * What this broker can do, announced in `health_ok`.
+ *
+ * `attachments` because the envelope already carries them; `wake` because the
+ * receiving side now decides per message instead of injecting unconditionally.
+ * A peer that sends no list predates capabilities and is still a peer.
+ */
+const SELF_CAPABILITIES = ["wake", "attachments"] as const;
+
 const INTERCOM_DIR = getIntercomDirPath();
 const LISTEN_TARGET = getBrokerListenTarget();
 const PID_PATH = join(INTERCOM_DIR, "broker.pid");
@@ -487,6 +496,9 @@ class IntercomBroker {
         requestId: clientMessage.requestId,
         protocol: INTERCOM_PROTOCOL_NAME,
         version: INTERCOM_PROTOCOL_VERSION,
+          // Announced, not required: a peer that sends no list predates capabilities
+          // and is still a peer. What the pair may then do is negotiated, not assumed.
+          capabilities: SELF_CAPABILITIES,
       });
       return;
     }
