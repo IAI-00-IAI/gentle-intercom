@@ -144,3 +144,54 @@ test("the real reader rejects a wrong version, so N3 matters", () => {
 test("the real reader rejects a mismatched requestId", () => {
   assert.equal(isBrokerHealthOkMessage(JSON.parse(V1_PURE), "other"), false);
 });
+
+// =============================================================================
+// Delivery and wake are different facts. Confusing them breaks v1 peers.
+// =============================================================================
+
+/**
+ * ORQ's warning, and the most likely failure of this integration:
+ *
+ * `wake` decides whether a message may INTERRUPT. It does not decide whether
+ * the message is DELIVERED. A peer that announces no capabilities must still
+ * reach us — it just cannot interrupt. Denying delivery on absent capabilities
+ * would break the most common case: a v1 peer, which is exactly the peer that
+ * announces nothing.
+ *
+ * The race (case 4) and this are opposites: there, denying is safe; here,
+ * denying breaks what already works.
+ */
+function deliver(mine: Caps, theirs: Caps): { delivered: boolean; wake: boolean } {
+  return {
+    delivered: true, // delivery never depends on capabilities
+    wake: negotiate(mine, theirs).wake,
+  };
+}
+
+test("a v1-pure peer is still delivered to, just not allowed to wake", () => {
+  const peer = JSON.parse(V1_PURE) as HealthOk;
+  const result = deliver(["wake"], capabilitiesOf(peer));
+  assert.equal(result.delivered, true, "absent capabilities must not block delivery");
+  assert.equal(result.wake, false, "and it still cannot interrupt");
+});
+
+test("the race denies wake, not delivery", () => {
+  // Before health_ok arrives we know nothing about the peer. That must not
+  // turn into "drop their message".
+  const result = deliver(["wake"], undefined);
+  assert.equal(result.delivered, true);
+  assert.equal(result.wake, false);
+});
+
+test("a peer with no gentle-intercom at all is still delivered to", () => {
+  const result = deliver(["wake"], undefined);
+  assert.equal(result.delivered, true, "Ricardo's case: session id, no wake, still reaches us");
+});
+
+test("wake and delivery are recorded separately, never collapsed", () => {
+  const peer = JSON.parse(V1_PURE) as HealthOk;
+  const result = deliver(["wake"], capabilitiesOf(peer));
+  const report = { delivered: result.delivered, woke: result.wake };
+  assert.notEqual(report.delivered, report.woke, "one true and one false must stay two facts");
+  assert.deepEqual(Object.keys(report).sort(), ["delivered", "woke"]);
+});

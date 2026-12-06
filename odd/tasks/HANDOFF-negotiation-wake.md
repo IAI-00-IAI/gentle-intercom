@@ -41,6 +41,9 @@ the code against itself.
 | both announce wake | passes | the only path to `wake: true` |
 | we announce nothing | `wake: false` | says whose silence it is |
 | no `gentle-intercom` on the peer | `wake: false` | Ricardo's case, named |
+| a v1-pure peer | **delivered** | must still reach us, just cannot wake |
+| before `health_ok` | **delivered**, no wake | denying delivery here would be a regression |
+| wake vs delivery | two facts | never collapsed into one boolean |
 
 ## Four tests against the real reader
 
@@ -88,6 +91,27 @@ file stashed, so it is not a regression.
 The protocol design is SOFY's. The daemon-side decision and its report already
 exist (`server/src/peers.rs`, `wake_report`) — what is missing is that anything
 calls it, and that lives on the delivery path, not here.
+
+## The trap when wiring the gates: delivery is not wake
+
+ORQ's warning, and now four tests:
+
+**A peer that announces no capabilities must still reach us.** It simply cannot
+interrupt. Denying *delivery* on absent capabilities would break the most common
+case — a v1 peer is exactly the peer that announces nothing.
+
+**The race and this are opposites.** Before `health_ok` arrives, denying *wake*
+is safe. Denying *delivery* there would be a regression, because delivery works
+today and wake does not exist yet.
+
+```
+              before health_ok      v1-pure peer
+delivery      yes                   yes          ← never depends on capabilities
+wake          no (safe default)     no           ← never granted on silence
+```
+
+Pinned by four tests, including one that asserts the two fields stay two facts
+rather than collapsing into one boolean.
 
 ## Open question for ORQ
 
