@@ -47,6 +47,16 @@ export interface WakeInput {
   peerLevel: PeerLevel;
   /** Whether this session accepts being interrupted mid-work. */
   sessionAcceptsInterrupt: boolean;
+  /**
+   * Whether the target session is idle right now.
+   *
+   * A peer's level protects against being cut into: `read` must not interrupt a turn
+   * that is running. It says nothing about waking a session that is doing nothing --
+   * there is no turn to interrupt, and the message simply starts one. Requiring `write`
+   * to wake an idle session is what made every unlisted peer unable to deliver, since
+   * an unlisted peer is `read` by default.
+   */
+  sessionIsIdle: boolean;
 }
 
 /**
@@ -76,7 +86,8 @@ export function decideWake(input: WakeInput): WakeDecision {
     };
   }
 
-  if (!levelMayInterrupt(input.peerLevel)) {
+  // Only a running turn can be interrupted, so the level gate applies only then.
+  if (!input.sessionIsIdle && !levelMayInterrupt(input.peerLevel)) {
     return {
       wake: false,
       gate: "destination",

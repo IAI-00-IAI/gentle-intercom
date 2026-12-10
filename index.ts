@@ -1424,6 +1424,10 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     const wakeDecision = decideWake({
       wakeRequested: !entry.message.noWake,
       peerLevel: levelFor(peerName, config.peerLevels),
+      // Read before deciding, because whether a turn is running changes what the level
+      // means: `read` protects a running turn from being cut, and has nothing to say
+      // about waking a session that is doing nothing.
+      sessionIsIdle: getLiveContext(runtimeContext, generation)?.isIdle() === true,
       // Interactive runs accept a turn boundary; the held-peer queue is what makes
       // that safe, and it is not the same thing as cutting into the middle of a turn.
       sessionAcceptsInterrupt: true,
