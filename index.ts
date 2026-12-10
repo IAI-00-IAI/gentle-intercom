@@ -5,6 +5,8 @@ import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import { IntercomClient, IntercomSessionHeldError, type SendResult } from "./broker/client.ts";
 import { spawnBrokerIfNeeded } from "./broker/spawn.ts";
+import { getIntercomDirPath } from "./broker/paths.ts";
+import { appendFileSync } from "node:fs";
 import { shouldReclaimWhileBlocked } from "./broker/session-reclaim.ts";
 import { SessionListOverlay, type SessionListSelection } from "./ui/session-list.ts";
 import { HandoverPicker, type HandoverPickerResult, type RemoteSessionLister } from "./ui/handover-picker.ts";
@@ -1448,6 +1450,50 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     const liveContext = getLiveContext(runtimeContext, generation);
     const idleNow = liveContext?.isIdle() === true;
     const startTurn = wakeWithTriggerTurn && idleNow && wantsWake;
+    // Temporary diagnosis, on while GENTLE_INTERCOM_DEBUG is set. Five causes have been
+    // ruled out from outside and the sixth lives only inside this process, so the next
+    // message has to print the whole decision instead of leaving it to be inferred.
+    // Remove once the wake is understood.
+    {
+      // Appends to a file inside this package's own state directory, so it needs no
+      // environment variable and no restart: a `/reload` is enough, and the file can be
+      // read from outside the process. Temporary; remove once the wake is understood.
+      try {
+        appendFileSync(
+          joinPath(getIntercomDirPath(), "wake-debug.log"),
+          `[intercom-debug] wake decision for ${entry.message.id}: ` +
+            `from=${JSON.stringify(entry.from.name ?? entry.from.id)} ` +
+            `delivery=${JSON.stringify(delivery)} ` +
+            `wakeRequested=${!entry.message.noWake} ` +
+            `peerLevel=${JSON.stringify(levelFor(peerName, config.peerLevels))} ` +
+            `liveContext=${liveContext === undefined ? "undefined" : "present"} ` +
+            `idleNow=${idleNow} ` +
+            `wakeWithTriggerTurn=${wakeWithTriggerTurn} ` +
+            `wake=${wakeDecision.wake}` +
+            (wakeDecision.wake ? "" : ` gate=${JSON.stringify(wakeDecision.gate)} because=${JSON.stringify(wakeDecision.because)}`) +
+            ` wantsWake=${wantsWake} trigger=${trigger} startTurn=${startTurn} ` +
+            `inboundTrigger=${JSON.stringify(config.inboundTrigger)}\n`,
+        );
+      } catch {
+        // A diagnostic that breaks delivery would be worse than no diagnostic.
+      }
+    }
+    if (false) {
+      console.error(
+        `[intercom-debug] wake decision for ${entry.message.id}: ` +
+          `from=${JSON.stringify(entry.from.name ?? entry.from.id)} ` +
+          `delivery=${JSON.stringify(delivery)} ` +
+          `wakeRequested=${!entry.message.noWake} ` +
+          `peerLevel=${JSON.stringify(levelFor(peerName, config.peerLevels))} ` +
+          `liveContext=${liveContext === undefined ? "undefined" : "present"} ` +
+          `idleNow=${idleNow} ` +
+          `wakeWithTriggerTurn=${wakeWithTriggerTurn} ` +
+          `wake=${wakeDecision.wake}` +
+          (wakeDecision.wake ? "" : ` gate=${JSON.stringify(wakeDecision.gate)} because=${JSON.stringify(wakeDecision.because)}`) +
+          ` wantsWake=${wantsWake} trigger=${trigger} startTurn=${startTurn} ` +
+          `inboundTrigger=${JSON.stringify(config.inboundTrigger)}`,
+      );
+    }
     const triggerContext = startTurn || trigger || idleNow ? liveContext : undefined;
     pi.sendMessage(
       {
