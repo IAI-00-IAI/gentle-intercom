@@ -147,6 +147,15 @@ export interface CliClient {
   listSessions(options?: { timeoutMs?: number }): Promise<SessionInfo[]>;
   send(to: string, options: { text: string; expectsReply?: boolean; noWake?: boolean; crossMachine?: CrossMachineProvenance }): Promise<{ id: string; delivered: boolean; reason?: string }>;
   on(event: "message", listener: (from: SessionInfo, message: Message) => void): unknown;
+  /**
+   * Withdraw an open ask at the broker.
+   *
+   * Optional because a test client need not model it, but the real client has it
+   * and the timeout must use it: without this call the broker keeps the ask edge until
+   * its own much longer timeout, and the pair is refused as "already waiting" about a
+   * question this process abandoned.
+   */
+  cancelAsk?(messageId: string): void;
   disconnect(): Promise<void>;
 }
 
@@ -291,7 +300,13 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
         clearTimeout(timer);
         resolve(outcome);
       };
-      const timer = setTimeout(() => settle({ kind: "timeout" }), opts.timeoutMs);
+      const timer = setTimeout(() => {
+        // Same reason as the extension's waiter: giving up is not withdrawing, and
+        // the broker cannot tell them apart. Tell it, or the next ask of this pair is
+        // refused as "target session is already waiting for a reply".
+        if (sentId !== undefined) deps.client.cancelAsk?.(sentId);
+        settle({ kind: "timeout" });
+      }, opts.timeoutMs);
 
       deps.client.on("message", (from, message) => {
         if (message.replyTo === undefined || settled) return;

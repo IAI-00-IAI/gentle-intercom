@@ -106,3 +106,33 @@ test("the timeout message describes what actually happens now", () => {
     "the old text said it was not a cancellation; after this change that sentence would be false",
   );
 });
+
+test("the CLI cancels its ask too, on its own path", () => {
+  // The CLI does not go through the extension's waitForReply: it has its own timer in
+  // cli.ts. Fixing only the extension left the CLI -- the one used to reproduce the
+  // defect -- still abandoning its ask at the broker.
+  assert.match(
+    CLI,
+    /deps\.client\.cancelAsk\?\.\(sentId\)/,
+    "the CLI timeout must withdraw the ask, or the pair stays refused after it gives up",
+  );
+  assert.match(
+    CLI,
+    /cancelAsk\?\(messageId: string\): void;/,
+    "and the client interface must declare it, or the real client's method is unreachable",
+  );
+});
+
+test("the CLI cancels before it settles, so the two cannot race", () => {
+  const start = CLI.indexOf("const timer = setTimeout(() => {");
+  const end = CLI.indexOf("}, opts.timeoutMs);", start);
+  assert.ok(start >= 0 && end > start, "the CLI timer must exist");
+
+  const block = CLI.slice(start, end);
+  const cancel = block.indexOf("cancelAsk");
+  const settle = block.indexOf('settle({ kind: "timeout" })');
+
+  assert.ok(cancel >= 0, "the cancel must be inside the timer");
+  assert.ok(settle >= 0, "the settle must be inside the timer");
+  assert.ok(cancel < settle, "tell the broker before tearing down the local wait");
+});
