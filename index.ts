@@ -1408,14 +1408,16 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
    * and it can be read from outside the process. Called before the early returns, because
    * those are where a message vanishes without a trace.
    */
-  function logWakeDecision(entry: InboundMessageEntry, stage: string): void {
+  function logWakeDecision(entry: InboundMessageEntry, stage: string, detail = ""): void {
     try {
       appendFileSync(
         joinPath(getIntercomDirPath(), "wake-debug.log"),
         `[intercom-debug] ${new Date().toISOString()} stage=${stage} id=${entry.message.id} ` +
           `from=${JSON.stringify(entry.from.name ?? entry.from.id)} ` +
           `noWake=${Boolean(entry.message.noWake)} ` +
-          `inboundTrigger=${JSON.stringify(config.inboundTrigger)}\n`,
+          `inboundTrigger=${JSON.stringify(config.inboundTrigger)}` +
+          (detail ? ` ${detail}` : "") +
+          "\n",
       );
     } catch {
       // A diagnostic that breaks delivery would be worse than no diagnostic.
@@ -1471,6 +1473,16 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     const liveContext = getLiveContext(runtimeContext, generation);
     const idleNow = liveContext?.isIdle() === true;
     const startTurn = wakeWithTriggerTurn && idleNow && wantsWake;
+    logWakeDecision(
+      entry,
+      "decision",
+      `delivery=${JSON.stringify(delivery)} idleNow=${idleNow} wakeWithTriggerTurn=${wakeWithTriggerTurn} ` +
+        `wake=${wakeDecision.wake}` +
+        (wakeDecision.wake ? "" : ` gate=${JSON.stringify(wakeDecision.gate)}`) +
+        ` wantsWake=${wantsWake} trigger=${trigger} startTurn=${startTurn} ` +
+        `liveContext=${liveContext === undefined ? "undefined" : "present"} ` +
+        `peerLevel=${JSON.stringify(levelFor(peerName, config.peerLevels))}`,
+    );
     // Temporary diagnosis, on while GENTLE_INTERCOM_DEBUG is set. Five causes have been
     // ruled out from outside and the sixth lives only inside this process, so the next
     // message has to print the whole decision instead of leaving it to be inferred.
