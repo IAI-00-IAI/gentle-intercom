@@ -1433,9 +1433,18 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       // travels with the gate that refused it so the reader knows why it stayed quiet.
       emitMessageReceipt(entry.message.id, "queued", `${wakeDecision.gate}: ${wakeDecision.because}`);
     }
-    const trigger = delivery === "trigger" && wakeDecision.wake && shouldTriggerInboundMessage(entry, forceTrigger);
-    const triggerContext = trigger ? getLiveContext(runtimeContext, generation) : undefined;
-    const startTurn = wakeWithTriggerTurn && triggerContext?.isIdle() === true;
+    const wantsWake = wakeDecision.wake && shouldTriggerInboundMessage(entry, forceTrigger);
+    const trigger = delivery === "trigger" && wantsWake;
+    // The live context is needed even when `delivery` is "steer", and that is the whole
+    // defect this replaces: `steer` is only the right choice while a turn is running. A
+    // session that is idle and receives a steer has the message injected into a context
+    // nobody reads until a human types -- which is how an ask sat 137 seconds in the
+    // inbox and then expired, and why "it woke in 20s" the other time was really "a
+    // human typed". Ask the runtime what it is doing before deciding, not after.
+    const liveContext = getLiveContext(runtimeContext, generation);
+    const idleNow = liveContext?.isIdle() === true;
+    const startTurn = wakeWithTriggerTurn && idleNow && wantsWake;
+    const triggerContext = startTurn || trigger || idleNow ? liveContext : undefined;
     pi.sendMessage(
       {
         customType: "intercom_message",
