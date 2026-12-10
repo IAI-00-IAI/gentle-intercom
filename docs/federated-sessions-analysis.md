@@ -98,3 +98,59 @@ A unit of its own; it touches the protocol on both sides.
    intersects.
 
 No code until decision 1.
+
+## The address table
+
+`index.ts:633` settles most of it:
+
+```ts
+sessionId = process.env[STABLE_INTERCOM_SESSION_ID_ENV]?.trim() || config.stableId || piSessionId
+```
+
+**Intercom's `sessionId` is Pi's session uuid by default, and the companion addresses
+by that same uuid** (`session_<uuid>.jsonl`, `/api/sessions/{session_id}/…`). In the
+common case there is no table: both sides already use one identifier.
+
+Two settings break that equality: `STABLE_INTERCOM_SESSION_ID_ENV` and
+`config.stableId`. With either, intercom uses an id the companion does not know, and
+the failure would be silent -- the companion looks for a session that does not exist,
+which is the defect that already cost a rename ("a grant naming the alias would name a
+session this daemon cannot find").
+
+**Proposed rule: a session with `stableId` is not reachable over federation, and says
+so when it registers.** The exception is declared, not mapped. Same decision as
+"absence means read": the rare case receives a refusal that can be read, not a
+permission.
+
+So the table is an address plus a resolution, not a mapping:
+
+```
+FederatedAddress { peer: fingerprint, session: <Pi uuid> }
+```
+
+| case | destination |
+| --- | --- |
+| local | `broker.sessions.get(sessionId)` -- the map that already exists |
+| federated | `POST {peer}/federation/sessions/{session}/prompt`, signed |
+
+Intercom stores no copy: it asks `/federation/sessions` when it needs to, which is
+the decision that the companion owns the names.
+
+### What the companion answers
+
+```json
+{"sessions": [ { "id": "...", "alias": "ORKU", "level": "write", "pending_asks": 2 } ]}
+```
+
+`id` drives; `alias` is presentation and is never accepted in its place. `level` is
+already intersected (S4). `pending_asks` already counts open asks per session, which
+gives a later federated `ask` somewhere to correlate without inventing anything.
+
+### Risk to cover with a test
+
+Because the identifier matches by default, the companion's `{name}` can take
+intercom's `sessionId` directly -- no translation, just a different transport for the
+same name. The risk: with `stableId` set, `POST /prompt` would reach an id that does
+not exist and answer 403/404, which looks like a permission problem. The test must
+tell "you have no level" apart from "that session does not exist", or the diagnosis
+lies.
