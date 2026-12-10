@@ -1426,6 +1426,22 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
 
   function sendIncomingMessage(entry: InboundMessageEntry, delivery: "trigger" | "steer", generation = runtimeGeneration, forceTrigger = false): void {
     if (runtimeStarted && !getLiveContext(runtimeContext, generation)) {
+      // Which of the five reasons getLiveContext returns null. Logged here because this
+      // is the return where an inbound message actually dies: the earlier stage=idle line
+      // proves it arrived, and this one says why it never reached the session.
+      logWakeDecision(
+        entry,
+        "expired-before-injection",
+        `disposed=${disposed} shuttingDown=${shuttingDown} ` +
+          `generationMismatch=${generation !== runtimeGeneration} ` +
+          `ctxNull=${runtimeContext === null} ` +
+          `sessionIdMismatch=${
+            runtimeContext !== null &&
+            Boolean(currentSessionId) &&
+            runtimeContext.sessionManager.getSessionId() !== currentSessionId
+          } ` +
+          `gen=${generation} runtimeGen=${runtimeGeneration}`,
+      );
       emitMessageReceipt(entry.message.id, "expired", "session context no longer active before injection");
       return;
     }
