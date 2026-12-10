@@ -122,3 +122,28 @@ A channel back. `pending_asks` is already in the peer's answer, so a federated `
 somewhere to correlate without inventing a field. The open design question is whether
 the peer calls us with a `replyTo` -- which needs a prompt route of our own -- or a new
 request/reply route is added. Write the comparison before choosing.
+
+## What is proven, at a glance
+
+```
+proven against reality      prefix resolution · refusal on an empty list ·
+                            postPrompt never called (the probe threw if it was)
+proven against synthetic    the success path
+not proven                  a federated ask end to end: the HP has no live agent,
+                            and reply_to does not exist on the other side yet
+```
+
+**"Proven against reality" means against the running daemon, not a fake.** The probe
+that measured the refusal set its `postPrompt` to throw, and the throw never happened,
+so "zero calls" is an observation and not a reading of the code.
+
+**The two unnamed lines are the ones that make the first two believable.** A document
+that lists only what works is a document nobody can check; one that names the gap and
+its cause can be checked against the world and will still be right.
+
+And the rule this slice leaves behind, which is more useful than the rule it came from:
+
+> **A push needs an authorised destination, not an available credential.**
+
+A dry run proves the path exists. It says nothing about whether the place at the end of
+it is one we may publish to.
