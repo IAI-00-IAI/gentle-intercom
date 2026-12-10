@@ -121,3 +121,195 @@ test("the four refusals are four kinds, because the four fixes differ", () => {
 
   assert.equal(kinds.size, 4, "four situations with four remedies must not collapse into fewer kinds");
 });
+
+// ---------------------------------------------------------------------------
+// Addressing and delivery
+// ---------------------------------------------------------------------------
+
+import { parseFederatedTarget, resolvePeer, sendFederated } from "./federated-transport.ts";
+
+const PEER_A = "a".repeat(64);
+const PEER_B = "b".repeat(64);
+
+function row(fingerprint: string, sessions: FederatedSession[] | null, extra: object = {}) {
+  return { fingerprint, label: fingerprint.slice(0, 4), sessions, ...extra };
+}
+
+test("a federated target needs the fed: prefix, or it is an SSH machine", () => {
+  assert.deepEqual(parseFederatedTarget("sess-1@fed:abcd"), { sessionId: "sess-1", peerPrefix: "abcd" });
+  assert.equal(parseFederatedTarget("agent@myhost"), null, "no prefix means SSH, not federation");
+  assert.equal(parseFederatedTarget("nobody"), null);
+});
+
+test("a federated target missing a half is an error, not a guess", () => {
+  assert.throws(() => parseFederatedTarget("@fed:abcd"), /needs a session/);
+  assert.throws(() => parseFederatedTarget("sess-1@fed:"), /needs a session/);
+});
+
+test("a prefix that matches two peers refuses instead of picking one", () => {
+  const resolved = resolvePeer([row(PEER_A, []), row(PEER_B, [])], "");
+  assert.equal(resolved.ok, false);
+  if (resolved.ok) return;
+  assert.match(resolved.because, /matches 2 peers/, "picking one would address a machine nobody named");
+});
+
+test("an unknown prefix is reported as unknown, with the prefix quoted", () => {
+  const resolved = resolvePeer([row(PEER_A, [])], "zzz");
+  assert.equal(resolved.ok, false);
+  if (resolved.ok) return;
+  assert.match(resolved.because, /"zzz"/);
+});
+
+test("a send to a listed write session is delivered", async () => {
+  const calls: string[] = [];
+  const result = await sendFederated(
+    { sessionId: "s1", peerPrefix: "aaaa" },
+    "hola",
+    {
+      listPeers: async () => [row(PEER_A, [{ id: "s1", level: "write" }])],
+      postPrompt: async (peer, session) => {
+        calls.push(`${peer.slice(0, 4)}:${session}`);
+        return true;
+      },
+    },
+  );
+
+  assert.equal(result.delivered, true);
+  assert.deepEqual(calls, ["aaaa:s1"]);
+});
+
+test("a read-only session is refused without posting", async () => {
+  let posted = false;
+  const result = await sendFederated(
+    { sessionId: "s1", peerPrefix: "aaaa" },
+    "hola",
+    {
+      listPeers: async () => [row(PEER_A, [{ id: "s1", level: "read" }])],
+      postPrompt: async () => {
+        posted = true;
+        return true;
+      },
+    },
+  );
+
+  assert.equal(result.delivered, false);
+  if (result.delivered) return;
+  assert.equal(result.refusal.kind, "read-only");
+  assert.equal(posted, false, "a refusal must cost no call at all");
+});
+
+test("an unlisted session is not-listed, and nothing is posted", async () => {
+  let posted = false;
+  const result = await sendFederated(
+    { sessionId: "nope", peerPrefix: "aaaa" },
+    "hola",
+    {
+      listPeers: async () => [row(PEER_A, [{ id: "s1", level: "write" }])],
+      postPrompt: async () => {
+        posted = true;
+        return true;
+      },
+    },
+  );
+
+  assert.equal(result.delivered, false);
+  if (result.delivered) return;
+  assert.equal(result.refusal.kind, "not-listed");
+  assert.equal(posted, false);
+});
+
+test("a peer with no reachable endpoint is unreachable, never not-listed", async () => {
+  const result = await sendFederated(
+    { sessionId: "s1", peerPrefix: "aaaa" },
+    "hola",
+    {
+      listPeers: async () => [
+        row(PEER_A, null, { fetch: "unreachable", reason: "no endpoint registered" }),
+      ],
+      postPrompt: async () => true,
+    },
+  );
+
+  assert.equal(result.delivered, false);
+  if (result.delivered) return;
+  assert.equal(
+    result.refusal.kind,
+    "unreachable",
+    "a peer we could not ask says nothing about the session; calling it not-listed invents an answer",
+  );
+});
+
+test("a call refused after listing is listed-but-refused, not not-listed", async () => {
+  const result = await sendFederated(
+    { sessionId: "s1", peerPrefix: "aaaa" },
+    "hola",
+    {
+      listPeers: async () => [row(PEER_A, [{ id: "s1", level: "write" }])],
+      postPrompt: async () => false,
+    },
+  );
+
+  assert.equal(result.delivered, false);
+  if (result.delivered) return;
+  assert.equal(result.refusal.kind, "listed-but-refused");
+});
+
+test("a listing that throws is unreachable, not a refusal about the session", async () => {
+  const result = await sendFederated(
+    { sessionId: "s1", peerPrefix: "aaaa" },
+    "hola",
+    {
+      listPeers: async () => {
+        throw new Error("connection refused");
+      },
+      postPrompt: async () => true,
+    },
+  );
+
+  assert.equal(result.delivered, false);
+  if (result.delivered) return;
+  assert.equal(result.refusal.kind, "unreachable");
+});
+
+// ---------------------------------------------------------------------------
+// The local daemon adapter
+// ---------------------------------------------------------------------------
+
+import { companionAdminUrl, createCompanionDeps } from "./federated-transport.ts";
+
+test("the daemon address defaults to the documented loopback, and a bare host:port works", () => {
+  assert.equal(companionAdminUrl({}), "http://127.0.0.1:43721");
+  assert.equal(
+    companionAdminUrl({ PI_COMPANION_ADMIN_ADDR: "127.0.0.1:49999" }),
+    "http://127.0.0.1:49999",
+  );
+  assert.equal(
+    companionAdminUrl({ PI_COMPANION_ADMIN_ADDR: "http://127.0.0.1:49999" }),
+    "http://127.0.0.1:49999",
+    "a scheme already present must not be doubled",
+  );
+});
+
+test("the adapter reads the peer list from the payload, and escapes the ids it sends", async () => {
+  const seen: string[] = [];
+  const deps = createCompanionDeps("http://local", async (input) => {
+    seen.push(input);
+    return { status: 200, ok: true, json: async () => ({ peers: [row(PEER_A, [])] }) };
+  });
+
+  const rows = await deps.listPeers();
+  assert.equal(rows.length, 1);
+
+  await deps.postPrompt("a/b", "s 1", "hola");
+  assert.match(seen[1], /sessions\/s%201\/prompt$/, "the session id must be escaped, or a slash becomes a path");
+});
+
+test("a refused prompt is false, not a thrown error, so the caller can tell it from a dead daemon", async () => {
+  const deps = createCompanionDeps("http://local", async () => ({
+    status: 404,
+    ok: false,
+    json: async () => ({ error: "no such session" }),
+  }));
+
+  assert.equal(await deps.postPrompt(PEER_A, "s1", "hola"), false);
+});

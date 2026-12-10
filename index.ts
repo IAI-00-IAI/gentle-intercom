@@ -38,6 +38,7 @@ import { formatContextUsage } from "./format-context.ts";
 import { currentHerdrHost, openProjectPane, resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
+import { companionAdminUrl, createCompanionDeps, parseFederatedTarget, sendFederated } from "./federated-transport.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
 import { formatHandoverMessage, generateHandoverBody, readGitState } from "./handover.ts";
 import { isIdleWakePending, releaseIdleWake, reserveIdleWake } from "./idle-wake.ts";
@@ -1923,6 +1924,55 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   ): Promise<IntercomToolResult> {
     const { to, cwd, openProjectPaneIfMissing, focus, message, attachments, replyTo, supersedes, retryOf, noWake } = request;
     try {
+      // A federated target is resolved before the SSH one: both contain "@", and
+      // leaving this after it would parse "session@fed:<fp>" as a machine named
+      // "fed:<fp>" and fail in ssh with a host that cannot resolve.
+      let federatedTarget: ReturnType<typeof parseFederatedTarget> = null;
+      try {
+        federatedTarget = to ? parseFederatedTarget(to) : null;
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: getErrorMessage(error) }],
+          details: { error: true, federated: true },
+        };
+      }
+      if (federatedTarget) {
+        if (attachments?.length || replyTo || supersedes || retryOf || noWake) {
+          return {
+            content: [{
+              type: "text",
+              text: "A federated send carries text only today: attachments, replies, supersedes and noWake are local or SSH features.",
+            }],
+            details: { error: true, federated: true },
+          };
+        }
+        const federated = await sendFederated(
+          federatedTarget,
+          message,
+          createCompanionDeps(companionAdminUrl()),
+        );
+        if (!federated.delivered) {
+          // Naming the kind and its reason is the whole value: a federated prompt cannot
+          // answer, and "it did not work" sends the operator to the wrong fix.
+          return {
+            content: [{ type: "text", text: `Not sent (${federated.refusal.kind}): ${federated.refusal.because}` }],
+            details: { error: true, federated: true },
+          };
+        }
+        pi.appendEntry("intercom_sent", {
+          to: `${federatedTarget.sessionId}@fed:${federated.peer.slice(0, 8)}`,
+          message,
+          at: Date.now(),
+          federated: true,
+        });
+        return {
+          content: [{
+            type: "text",
+            text: `Delivered to ${federatedTarget.sessionId}@fed:${federated.peer.slice(0, 8)} at level "${federated.level}". A federated peer cannot answer yet, so this is a send and not an ask.`,
+          }],
+          details: { federated: true, delivered: true },
+        };
+      }
       const crossMachineTarget = Boolean(to?.includes("@"));
       const crossMachineRestriction = explicitCrossMachineSendRestriction({
         to, cwd, openProjectPaneIfMissing, attachments, replyTo, supersedes, retryOf, noWake,

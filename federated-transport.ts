@@ -113,3 +113,210 @@ export function unreachable(because: string): FederatedRefusal {
     because: `could not reach the peer, so nothing was learned about "${because}"`,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Addressing and delivery
+// ---------------------------------------------------------------------------
+
+/**
+ * Address a federated session.
+ *
+ * `agent@machine` already means SSH, so federation needs its own prefix or it would be
+ * parsed as a machine named "fed:...". The shape is therefore:
+ *
+ *     <sessionId>@fed:<fingerprint prefix>
+ *
+ * The session id is the one both sides already agree on (intercom's sessionId is Pi's
+ * session uuid by default), and the peer is a fingerprint prefix: the fingerprint is
+ * what the signature verifies, and a prefix is enough to disambiguate the handful of
+ * peers a person registers by hand. The full fingerprint is accepted too.
+ */
+export interface FederatedTarget {
+  sessionId: string;
+  peerPrefix: string;
+}
+
+const FEDERATED_PREFIX = "fed:";
+
+export function parseFederatedTarget(to: string): FederatedTarget | null {
+  const at = to.lastIndexOf("@");
+  // The prefix decides whether this is a federated target at all. Checking it first
+  // means `@fed:abcd` is recognised as federated intent with a half missing, and is
+  // reported as such -- not silently treated as a host name and left to fail in SSH.
+  const peer = at >= 0 ? to.slice(at + 1) : "";
+  if (!peer.startsWith(FEDERATED_PREFIX)) return null;
+
+  const sessionId = at > 0 ? to.slice(0, at) : "";
+  const peerPrefix = peer.slice(FEDERATED_PREFIX.length).trim();
+  if (!sessionId || !peerPrefix) {
+    throw new Error(
+      `Federated target "${to}" needs a session and a peer fingerprint: <sessionId>@fed:<fingerprint>`,
+    );
+  }
+  return { sessionId, peerPrefix };
+}
+
+/** One peer row from the companion's aggregated list. */
+export interface FederatedPeerRow {
+  fingerprint: string;
+  label?: string;
+  level?: FederatedLevel;
+  fetch?: string;
+  reason?: string;
+  sessions?: readonly FederatedSession[] | null;
+}
+
+/**
+ * Find a peer by fingerprint prefix, and say why when it does not resolve.
+ *
+ * A prefix that matches two peers is an error, not a coin toss: picking one would
+ * address a machine the operator did not name, which is worse than refusing.
+ */
+export function resolvePeer(
+  rows: readonly FederatedPeerRow[],
+  peerPrefix: string,
+): { ok: true; row: FederatedPeerRow } | { ok: false; because: string } {
+  const matches = rows.filter((row) => row.fingerprint.startsWith(peerPrefix));
+
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      because: `no registered peer has a fingerprint starting with "${peerPrefix}"`,
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      ok: false,
+      because:
+        `"${peerPrefix}" matches ${matches.length} peers; use more of the fingerprint, because picking one would address a machine nobody named`,
+    };
+  }
+  return { ok: true, row: matches[0] };
+}
+
+/** What a federated send needs from the world, injected so the decision stays testable. */
+export interface FederatedDeps {
+  /** The aggregated peer list, as the local daemon answers it. */
+  listPeers: () => Promise<readonly FederatedPeerRow[]>;
+  /** POST one prompt to one peer's session. Resolves false when the daemon refused. */
+  postPrompt: (peer: string, sessionId: string, text: string) => Promise<boolean>;
+}
+
+export type FederatedSendResult =
+  | { delivered: true; peer: string; level: FederatedLevel }
+  | { delivered: false; refusal: FederatedRefusal };
+
+/**
+ * Deliver one message to a session that is not on this disk.
+ *
+ * The order is the point: resolve the peer, read its list, decide, and only then call.
+ * A refusal therefore comes from a route the caller may already read, never from the
+ * 404 that cannot say why -- and a peer we could not ask is reported as unreachable
+ * rather than as a peer that said no.
+ */
+export async function sendFederated(
+  target: FederatedTarget,
+  text: string,
+  deps: FederatedDeps,
+): Promise<FederatedSendResult> {
+  let rows: readonly FederatedPeerRow[];
+  try {
+    rows = await deps.listPeers();
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return { delivered: false, refusal: unreachable(`peer list: ${why}`) };
+  }
+
+  const resolved = resolvePeer(rows, target.peerPrefix);
+  if (!resolved.ok) {
+    return {
+      delivered: false,
+      refusal: { kind: "not-listed", because: resolved.because },
+    };
+  }
+
+  const { row } = resolved;
+  // A peer with no endpoint or an unreachable fetch learned nothing about its sessions,
+  // so it must not be read as a peer that declined.
+  if (row.fetch === "unreachable" || row.sessions == null) {
+    return {
+      delivered: false,
+      refusal: unreachable(`${row.label ?? row.fingerprint}${row.reason ? `: ${row.reason}` : ""}`),
+    };
+  }
+
+  const decision = decideFederatedSend(row.sessions, target.sessionId);
+  if (!decision.allowed) {
+    return { delivered: false, refusal: decision.refusal };
+  }
+
+  let accepted: boolean;
+  try {
+    accepted = await deps.postPrompt(row.fingerprint, target.sessionId, text);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return { delivered: false, refusal: unreachable(`prompt call: ${why}`) };
+  }
+
+  if (!accepted) {
+    return { delivered: false, refusal: refusedAfterListing(target.sessionId) };
+  }
+
+  return { delivered: true, peer: row.fingerprint, level: decision.level };
+}
+
+// ---------------------------------------------------------------------------
+// The local daemon, which owns the signing key
+// ---------------------------------------------------------------------------
+
+/**
+ * The companion's admin address, or its documented default.
+ *
+ * The federated call is made by this machine's own daemon because the Ed25519 key that
+ * signs it must not leave the daemon -- a key in a browser, or in an extension, is a
+ * key with two owners. So intercom asks the daemon locally and the daemon asks the
+ * peer, signing as itself.
+ */
+export function companionAdminUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.PI_COMPANION_ADMIN_ADDR?.trim();
+  const base = configured && configured.length > 0 ? configured : "127.0.0.1:43721";
+  return `http://${base.replace(/^https?:\/\//, "")}`;
+}
+
+type FetchLike = (input: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status: number; ok: boolean; json: () => Promise<unknown> }>;
+
+/**
+ * The two calls a federated send makes, both against the local daemon.
+ *
+ * `postPrompt` answers `false` rather than throwing on a refusal: the caller needs to
+ * tell "the peer refused" from "the daemon is down", and those arrive here as two
+ * different statuses, not as one exception.
+ */
+export function createCompanionDeps(
+  baseUrl: string,
+  fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike,
+): FederatedDeps {
+  return {
+    listPeers: async () => {
+      const response = await fetchImpl(`${baseUrl}/api/federation/sessions`);
+      if (!response.ok) {
+        throw new Error(`the local daemon answered ${response.status} for the peer list`);
+      }
+      const body = (await response.json()) as { peers?: readonly FederatedPeerRow[] };
+      return body.peers ?? [];
+    },
+    postPrompt: async (peer, sessionId, text) => {
+      const response = await fetchImpl(
+        `${baseUrl}/api/federation/peers/${encodeURIComponent(peer)}/sessions/${encodeURIComponent(sessionId)}/prompt`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text }),
+        },
+      );
+      // 404 is the daemon's single answer for four situations, which is why the decision
+      // happens on the list before this call. Here it only means the call did not land.
+      return response.ok;
+    },
+  };
+}
