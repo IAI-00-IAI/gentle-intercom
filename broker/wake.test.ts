@@ -10,7 +10,7 @@ import test from "node:test";
 
 import { decideWake, refuseDelivery } from "./wake.ts";
 
-const requesting = { wakeRequested: true, peerLevel: "write" as const, sessionAcceptsInterrupt: true };
+const requesting = { wakeRequested: true, peerLevel: "write" as const, sessionAcceptsInterrupt: true, sessionIsIdle: false };
 
 test("all three gates passing is the only way to a wake", () => {
   assert.deepEqual(decideWake(requesting), { wake: true });
@@ -95,4 +95,45 @@ test("wake never means delivered: the two facts are separate", () => {
     false,
     "a message that is recorded and shown has arrived; whether it interrupted is a different fact",
   );
+});
+
+test("a read peer may wake an idle session, because there is no turn to interrupt", () => {
+  const decision = decideWake({
+    wakeRequested: true,
+    peerLevel: "read",
+    sessionAcceptsInterrupt: true,
+    sessionIsIdle: true,
+  });
+
+  assert.deepEqual(
+    decision,
+    { wake: true },
+    "despertar una sesion dormida no interrumpe nada; exigir write para eso dejo el canal mudo",
+  );
+});
+
+test("but a read peer still may not interrupt a running turn", () => {
+  const decision = decideWake({
+    wakeRequested: true,
+    peerLevel: "read",
+    sessionAcceptsInterrupt: true,
+    sessionIsIdle: false,
+  });
+
+  assert.equal(decision.wake, false);
+  if (decision.wake) return;
+  assert.equal(decision.gate, "destination", "el nivel protege el turno, y solo hay turno cuando no esta idle");
+});
+
+test("an idle session still refuses when the sender did not ask", () => {
+  const decision = decideWake({
+    wakeRequested: false,
+    peerLevel: "write",
+    sessionAcceptsInterrupt: true,
+    sessionIsIdle: true,
+  });
+
+  assert.equal(decision.wake, false);
+  if (decision.wake) return;
+  assert.equal(decision.gate, "origin", "la puerta del emisor no depende de la idle-ness del receptor");
 });
