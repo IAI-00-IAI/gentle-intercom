@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "url";
 import { createRequire } from "module";
 import net from "net";
 import { randomUUID } from "crypto";
+import { readCapabilities, type Capability } from "./capabilities.ts";
 import { createMessageReader, writeMessage } from "./framing.ts";
 import { processIdentity } from "./process-identity.ts";
 import {
@@ -67,6 +68,18 @@ function getNodeCommand(nodePath: string): string {
     : "node";
 }
 
+/**
+ * Is this a `health_ok` answering our request?
+ *
+ * The version is checked to be a number, not to be equal to ours. Equality kept
+ * vintages apart and, by the same rule, refused every peer that had not upgraded --
+ * which is the opposite of what a protocol change needs. A peer of another vintage
+ * must be able to say hello; what the pair may then do is negotiated separately, by
+ * `negotiate()` in `capabilities.ts`.
+ *
+ * The protocol marker and the request id stay exact: those identify the reply, and
+ * a reply to another request or from another protocol is not ours.
+ */
 export function isBrokerHealthOkMessage(message: unknown, requestId: string): boolean {
   if (typeof message !== "object" || message === null || !("type" in message)) {
     return false;
@@ -75,7 +88,7 @@ export function isBrokerHealthOkMessage(message: unknown, requestId: string): bo
   return response.type === "health_ok"
     && response.requestId === requestId
     && response.protocol === INTERCOM_PROTOCOL_NAME
-    && response.version === INTERCOM_PROTOCOL_VERSION;
+    && typeof response.version === "number";
 }
 
 export function getBrokerLaunchSpec(
@@ -227,6 +240,29 @@ function connectToBrokerTarget(target: BrokerConnectTarget): net.Socket {
 type EndpointState = "broker" | "absent" | "unresponsive";
 
 /**
+ * What each peer said about itself, keyed by the endpoint it answered on.
+ *
+ * In memory only, and deliberately: a capability list is a fact about a running peer,
+ * and a peer that restarts may be a different build. Persisting it would let an old
+ * answer outlive the process that gave it.
+ */
+const peerCapabilities = new Map<string, readonly Capability[] | undefined>();
+
+function endpointKey(target: BrokerConnectTarget): string {
+  return typeof target === "string" ? target : `${target.host}:${target.port}`;
+}
+
+/**
+ * What the last probe of this endpoint learned.
+ *
+ * `undefined` means the peer said nothing about capabilities, which is not the same as
+ * an empty list: one predates the field, the other declares that it has none.
+ */
+export function peerCapabilitiesFor(target: BrokerConnectTarget): readonly Capability[] | undefined {
+  return peerCapabilities.get(endpointKey(target));
+}
+
+/**
  * "absent": nothing listens, or whatever owns the endpoint closed or answered without a broker
  * health reply. "unresponsive": connected but silent for 1s, or failed in an unexpected way.
  */
@@ -245,7 +281,20 @@ export function probeBrokerEndpoint(target: BrokerConnectTarget): Promise<Endpoi
       ...(typeof target === "string" || !target.stateId ? {} : { stateId: target.stateId }),
     }));
     socket.on("data", createMessageReader(
-      (message) => finish(isBrokerHealthOkMessage(message, requestId) ? "broker" : "absent"),
+      (message) => {
+        if (!isBrokerHealthOkMessage(message, requestId)) {
+          finish("absent");
+          return;
+        }
+        // What the peer can do, remembered from the reply that identified it. A peer
+        // that sends no list predates capabilities: `undefined` is that fact, and
+        // `negotiate()` turns it into "they cannot say" rather than "we turned it off".
+        peerCapabilities.set(
+          endpointKey(target),
+          readCapabilities((message as Record<string, unknown>).capabilities),
+        );
+        finish("broker");
+      },
       () => finish("absent"),
     ));
     socket.on("error", (error) => {
