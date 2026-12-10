@@ -136,3 +136,57 @@ test("the CLI cancels before it settles, so the two cannot race", () => {
   assert.ok(settle >= 0, "the settle must be inside the timer");
   assert.ok(cancel < settle, "tell the broker before tearing down the local wait");
 });
+
+test("an idle session wakes even when the delivery says steer", () => {
+  // The defect ORQ measured: a steer is right only while a turn is running. Choosing it
+  // for an idle session injects the message into a context nobody reads until a human
+  // types -- the ask sat 137 seconds and expired, and "it woke in 20s" was really
+  // "a human typed".
+  const start = INDEX.indexOf("const wantsWake = wakeDecision.wake");
+  assert.ok(start >= 0, "the wake decision must exist");
+  const block = INDEX.slice(start, INDEX.indexOf("pi.sendMessage(", start));
+
+  assert.match(
+    block,
+    /const liveContext = getLiveContext\(runtimeContext, generation\);/,
+    "the live context must be read unconditionally, not only when delivery is trigger",
+  );
+  assert.match(block, /const idleNow = liveContext\?\.isIdle\(\) === true;/, "idleness is what decides");
+  assert.match(
+    block,
+    /const startTurn = wakeWithTriggerTurn && idleNow && wantsWake;/,
+    "startTurn must depend on idleness, not on the delivery label",
+  );
+  assert.doesNotMatch(
+    block,
+    /const triggerContext = trigger \? getLiveContext/,
+    "gating the context on trigger is exactly what left an idle session steering into the void",
+  );
+});
+
+test("a steer still steers a session that is not idle", () => {
+  const start = INDEX.indexOf("const wantsWake = wakeDecision.wake");
+  const block = INDEX.slice(start, INDEX.indexOf("pi.sendMessage(", start));
+
+  assert.match(
+    block,
+    /const trigger = delivery === "trigger" && wantsWake;/,
+    "the delivery label still decides between a plain message and a steer",
+  );
+  assert.match(
+    INDEX.slice(INDEX.indexOf("pi.sendMessage(", start)),
+    /startTurn \? \{ triggerTurn: true \} : trigger \? undefined : \{ deliverAs: "steer" \}/,
+    "and the three-way choice stays: wake, deliver plainly, or steer a running turn",
+  );
+});
+
+test("noWake still stops an idle session from waking", () => {
+  const start = INDEX.indexOf("const wantsWake = wakeDecision.wake");
+  const block = INDEX.slice(start, INDEX.indexOf("pi.sendMessage(", start));
+
+  assert.match(
+    block,
+    /shouldTriggerInboundMessage\(entry, forceTrigger\)/,
+    "the gate that honours noWake and inboundTrigger must still be consulted",
+  );
+});
