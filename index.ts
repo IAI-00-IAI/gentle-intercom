@@ -1401,6 +1401,27 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     }
     return false;
   }
+  /**
+   * Diagnostic: one line per inbound message, into this package's state directory.
+   *
+   * Temporary, and deliberately a file: it needs no environment variable and no restart,
+   * and it can be read from outside the process. Called before the early returns, because
+   * those are where a message vanishes without a trace.
+   */
+  function logWakeDecision(entry: InboundMessageEntry, stage: string): void {
+    try {
+      appendFileSync(
+        joinPath(getIntercomDirPath(), "wake-debug.log"),
+        `[intercom-debug] ${new Date().toISOString()} stage=${stage} id=${entry.message.id} ` +
+          `from=${JSON.stringify(entry.from.name ?? entry.from.id)} ` +
+          `noWake=${Boolean(entry.message.noWake)} ` +
+          `inboundTrigger=${JSON.stringify(config.inboundTrigger)}\n`,
+      );
+    } catch {
+      // A diagnostic that breaks delivery would be worse than no diagnostic.
+    }
+  }
+
   function sendIncomingMessage(entry: InboundMessageEntry, delivery: "trigger" | "steer", generation = runtimeGeneration, forceTrigger = false): void {
     if (runtimeStarted && !getLiveContext(runtimeContext, generation)) {
       emitMessageReceipt(entry.message.id, "expired", "session context no longer active before injection");
@@ -1454,46 +1475,6 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     // ruled out from outside and the sixth lives only inside this process, so the next
     // message has to print the whole decision instead of leaving it to be inferred.
     // Remove once the wake is understood.
-    {
-      // Appends to a file inside this package's own state directory, so it needs no
-      // environment variable and no restart: a `/reload` is enough, and the file can be
-      // read from outside the process. Temporary; remove once the wake is understood.
-      try {
-        appendFileSync(
-          joinPath(getIntercomDirPath(), "wake-debug.log"),
-          `[intercom-debug] wake decision for ${entry.message.id}: ` +
-            `from=${JSON.stringify(entry.from.name ?? entry.from.id)} ` +
-            `delivery=${JSON.stringify(delivery)} ` +
-            `wakeRequested=${!entry.message.noWake} ` +
-            `peerLevel=${JSON.stringify(levelFor(peerName, config.peerLevels))} ` +
-            `liveContext=${liveContext === undefined ? "undefined" : "present"} ` +
-            `idleNow=${idleNow} ` +
-            `wakeWithTriggerTurn=${wakeWithTriggerTurn} ` +
-            `wake=${wakeDecision.wake}` +
-            (wakeDecision.wake ? "" : ` gate=${JSON.stringify(wakeDecision.gate)} because=${JSON.stringify(wakeDecision.because)}`) +
-            ` wantsWake=${wantsWake} trigger=${trigger} startTurn=${startTurn} ` +
-            `inboundTrigger=${JSON.stringify(config.inboundTrigger)}\n`,
-        );
-      } catch {
-        // A diagnostic that breaks delivery would be worse than no diagnostic.
-      }
-    }
-    if (false) {
-      console.error(
-        `[intercom-debug] wake decision for ${entry.message.id}: ` +
-          `from=${JSON.stringify(entry.from.name ?? entry.from.id)} ` +
-          `delivery=${JSON.stringify(delivery)} ` +
-          `wakeRequested=${!entry.message.noWake} ` +
-          `peerLevel=${JSON.stringify(levelFor(peerName, config.peerLevels))} ` +
-          `liveContext=${liveContext === undefined ? "undefined" : "present"} ` +
-          `idleNow=${idleNow} ` +
-          `wakeWithTriggerTurn=${wakeWithTriggerTurn} ` +
-          `wake=${wakeDecision.wake}` +
-          (wakeDecision.wake ? "" : ` gate=${JSON.stringify(wakeDecision.gate)} because=${JSON.stringify(wakeDecision.because)}`) +
-          ` wantsWake=${wantsWake} trigger=${trigger} startTurn=${startTurn} ` +
-          `inboundTrigger=${JSON.stringify(config.inboundTrigger)}`,
-      );
-    }
     const triggerContext = startTurn || trigger || idleNow ? liveContext : undefined;
     pi.sendMessage(
       {
@@ -1523,6 +1504,17 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   }
   function deliverIncomingBrokerMessage(entry: InboundMessageEntry, ctx: ExtensionContext, generation: number): void {
     const activeContext = getLiveContext(ctx, generation);
+    // Logged BEFORE the early return, because that return is where a message disappears
+    // without a trace: no receipt, no notice, nothing. A diagnostic placed after it can
+    // only observe the cases that were already going to work.
+    logWakeDecision(
+      entry,
+      activeContext === undefined
+        ? "no-live-context"
+        : activeContext.isIdle()
+          ? "idle"
+          : "busy",
+    );
     if (!activeContext) return;
     if (!activeContext.isIdle()) {
       if (!activeContext.hasUI) {
