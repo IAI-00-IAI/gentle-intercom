@@ -848,8 +848,23 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     }
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
+        // Giving up is not the same as withdrawing the question, and the broker cannot
+        // tell the two apart on its own: it holds an ask edge until its own timeout, and
+        // until it hears otherwise it refuses the next ask of this pair as "target
+        // session is already waiting for a reply" -- a state that outlives the asker's
+        // patience by however much the two timeouts differ. Telling it closes that window.
+        // `cancelOnAbort` is the call the abort path already makes: a timeout is an abort
+        // with a reason.
+        cancelOnAbort?.();
         const timeoutDescription = askTimeoutMs % 60000 === 0 ? `${askTimeoutMs / 60000} minutes` : `${askTimeoutMs}ms`;
-        rejectReplyWaiter(new Error(`No reply from "${from}" for message ${replyTo} within ${timeoutDescription}. Last known delivery state: ${getDeliveryState()}. This waiter timeout is not cancellation; the delivered message may still be queued or actionable in the recipient session.`));
+        rejectReplyWaiter(new Error(
+            `No reply from "${from}" for message ${replyTo} within ${timeoutDescription}. ` +
+            `Last known delivery state: ${getDeliveryState()}. ` +
+            `Two different things just happened, and they are worth telling apart: the ask is withdrawn ` +
+            `from the broker so this pair is not left refused as "already waiting", while the message ` +
+            `itself was delivered and the recipient may still answer it. A late answer arrives as a ` +
+            `normal message, not as the reply to this ask.`,
+          ));
       }, askTimeoutMs);
       const cleanup = () => {
         clearTimeout(timeout);

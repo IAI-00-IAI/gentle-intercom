@@ -36,7 +36,19 @@ import type { CrossMachineProvenance, Message, SessionInfo, SessionRegistration 
 export const CLI_USAGE = `usage: gentle-intercom <list|send|ask> [--to <name|session-id>] [--text <message>]
                         [--timeout-ms <n>] [--no-wake] [--name <session-name>] [--json]`;
 
-export const DEFAULT_ASK_TIMEOUT_MS = 120_000;
+/**
+ * How long the CLI waits for a reply, before giving up.
+ *
+ * Deliberately shorter than the broker's `DEFAULT_ASK_TIMEOUT_MS` (10 minutes, in
+ * config.ts): a person at a terminal should not sit for ten minutes, and the broker
+ * keeps the ask open that long for the recipient to answer whenever it can.
+ *
+ * The two are not the same number on purpose, so they are not the same name: they used
+ * to be, and a reader could not tell which one a `DEFAULT_ASK_TIMEOUT_MS` meant. The
+ * gap between them is covered by cancelling the ask when this one expires, so the pair
+ * is not left refused as "already waiting".
+ */
+export const DEFAULT_CLI_ASK_TIMEOUT_MS = 120_000;
 
 export interface CliOptions {
   command: "list" | "send" | "ask" | "relay";
@@ -57,7 +69,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     to: null,
     text: null,
     envelopeStdin: false,
-    timeoutMs: DEFAULT_ASK_TIMEOUT_MS,
+    timeoutMs: DEFAULT_CLI_ASK_TIMEOUT_MS,
     name: "pi-intercom-cli",
     json: false,
     noWake: false,

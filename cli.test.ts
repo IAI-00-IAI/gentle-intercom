@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { join } from "node:path";
 import {
   CLI_USAGE,
-  DEFAULT_ASK_TIMEOUT_MS,
+  DEFAULT_CLI_ASK_TIMEOUT_MS,
   parseCliArgs,
   buildCliRegistration,
   runCli,
@@ -106,7 +106,7 @@ test("parseCliArgs accepts list with defaults", () => {
   const opts = parseCliArgs(["list"]);
   assert.equal(opts.command, "list");
   assert.equal(opts.json, false);
-  assert.equal(opts.timeoutMs, DEFAULT_ASK_TIMEOUT_MS);
+  assert.equal(opts.timeoutMs, DEFAULT_CLI_ASK_TIMEOUT_MS);
   assert.equal(opts.name, "pi-intercom-cli");
 });
 
