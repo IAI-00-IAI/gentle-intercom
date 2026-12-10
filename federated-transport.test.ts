@@ -313,3 +313,86 @@ test("a refused prompt is false, not a thrown error, so the caller can tell it f
 
   assert.equal(await deps.postPrompt(PEER_A, "s1", "hola"), false);
 });
+
+// ---------------------------------------------------------------------------
+// Asking, and the correlation a reply needs
+// ---------------------------------------------------------------------------
+
+import { checkReplyTo, isSafeSessionId } from "./federated-transport.ts";
+
+test("the session id alphabet is the peer's, so we refuse first and say why", () => {
+  assert.equal(isSafeSessionId("01a1f3db-ebf0"), true);
+  assert.equal(isSafeSessionId("a".repeat(64)), true, "64 is the last accepted length");
+  assert.equal(isSafeSessionId("a".repeat(65)), false, "65 is not");
+  assert.equal(isSafeSessionId(""), false);
+  assert.equal(isSafeSessionId("has space"), false);
+  assert.equal(isSafeSessionId("has/slash"), false, "a slash would become a path segment");
+  assert.equal(isSafeSessionId("has.dot"), false);
+});
+
+test("an absent replyTo is a send, not a reply to nobody", () => {
+  const checked = checkReplyTo(undefined);
+  assert.equal(checked.ok, true);
+  if (!checked.ok) return;
+  assert.equal(checked.replyTo, undefined, "absent means 'I expect no reply'");
+});
+
+test("a malformed replyTo is refused with its reason, before any call", async () => {
+  const checked = checkReplyTo("not an id");
+  assert.equal(checked.ok, false);
+  if (checked.ok) return;
+  assert.match(checked.because, /not a session id/);
+  assert.match(checked.because, /letters, digits/, "the reason must say what would be accepted");
+
+  let posted = false;
+  const result = await sendFederated(
+    { sessionId: "s1", peerPrefix: "aaaa" },
+    "hola",
+    {
+      listPeers: async () => [row(PEER_A, [{ id: "s1", level: "write" }])],
+      postPrompt: async () => {
+        posted = true;
+        return true;
+      },
+    },
+    { replyTo: "not an id" },
+  );
+
+  assert.equal(result.delivered, false);
+  if (result.delivered) return;
+  assert.match(result.refusal.because, /not a session id/);
+  assert.equal(posted, false, "a correlation we cannot join must not be sent anyway");
+});
+
+test("a valid replyTo reaches the peer as a field", async () => {
+  const seen: Array<string | undefined> = [];
+  const result = await sendFederated(
+    { sessionId: "s1", peerPrefix: "aaaa" },
+    "hola",
+    {
+      listPeers: async () => [row(PEER_A, [{ id: "s1", level: "write" }])],
+      postPrompt: async (_peer, _session, _text, replyTo) => {
+        seen.push(replyTo);
+        return true;
+      },
+    },
+    { replyTo: "ask-42" },
+  );
+
+  assert.equal(result.delivered, true);
+  assert.deepEqual(seen, ["ask-42"]);
+});
+
+test("the body sends replyTo as its own key, and omits it when absent", async () => {
+  const bodies: string[] = [];
+  const deps = createCompanionDeps("http://local", async (_input, init) => {
+    bodies.push(init?.body ?? "");
+    return { status: 200, ok: true, json: async () => ({ peers: [] }) };
+  });
+
+  await deps.postPrompt(PEER_A, "s1", "hola", "ask-42");
+  await deps.postPrompt(PEER_A, "s1", "hola");
+
+  assert.deepEqual(JSON.parse(bodies[0]), { text: "hola", replyTo: "ask-42" });
+  assert.deepEqual(JSON.parse(bodies[1]), { text: "hola" }, "absent must not become a key with undefined");
+});

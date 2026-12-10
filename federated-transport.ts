@@ -199,7 +199,7 @@ export interface FederatedDeps {
   /** The aggregated peer list, as the local daemon answers it. */
   listPeers: () => Promise<readonly FederatedPeerRow[]>;
   /** POST one prompt to one peer's session. Resolves false when the daemon refused. */
-  postPrompt: (peer: string, sessionId: string, text: string) => Promise<boolean>;
+  postPrompt: (peer: string, sessionId: string, text: string, replyTo?: string) => Promise<boolean>;
 }
 
 export type FederatedSendResult =
@@ -218,7 +218,18 @@ export async function sendFederated(
   target: FederatedTarget,
   text: string,
   deps: FederatedDeps,
+  options: { replyTo?: string } = {},
 ): Promise<FederatedSendResult> {
+  const correlation = checkReplyTo(options.replyTo);
+  if (!correlation.ok) {
+    // Refused before any call, because a bad correlation is not a problem with the peer:
+    // it is a message we cannot join an answer to, and sending it would hide that.
+    return {
+      delivered: false,
+      refusal: { kind: "not-listed", because: correlation.because },
+    };
+  }
+
   let rows: readonly FederatedPeerRow[];
   try {
     rows = await deps.listPeers();
@@ -252,7 +263,7 @@ export async function sendFederated(
 
   let accepted: boolean;
   try {
-    accepted = await deps.postPrompt(row.fingerprint, target.sessionId, text);
+    accepted = await deps.postPrompt(row.fingerprint, target.sessionId, text, correlation.replyTo);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     return { delivered: false, refusal: unreachable(`prompt call: ${why}`) };
@@ -305,13 +316,15 @@ export function createCompanionDeps(
       const body = (await response.json()) as { peers?: readonly FederatedPeerRow[] };
       return body.peers ?? [];
     },
-    postPrompt: async (peer, sessionId, text) => {
+    postPrompt: async (peer, sessionId, text, replyTo) => {
       const response = await fetchImpl(
         `${baseUrl}/api/federation/peers/${encodeURIComponent(peer)}/sessions/${encodeURIComponent(sessionId)}/prompt`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text }),
+          // A field, never inside the text: a correlation id in free text is a value
+          // nobody validates, and the first rewrite detaches the reply silently.
+          body: JSON.stringify(replyTo === undefined ? { text } : { text, replyTo }),
         },
       );
       // 404 is the daemon's single answer for four situations, which is why the decision
@@ -319,4 +332,47 @@ export function createCompanionDeps(
       return response.ok;
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Asking, and the correlation a reply needs
+// ---------------------------------------------------------------------------
+
+/**
+ * The alphabet the peer accepts for a session id, reproduced here so we refuse what it
+ * would refuse -- and say why first.
+ *
+ * `valid_session_id` in the companion allows 1..=64 characters of ASCII alphanumerics,
+ * `-` and `_` (`main.rs:4955`). Checking this side is not duplication for its own sake:
+ * a `replyTo` that is not an id is a session that does not exist, and the failure would
+ * otherwise surface as `not-listed` about a session nobody asked about.
+ */
+export function isSafeSessionId(value: string): boolean {
+  if (value.length < 1 || value.length > 64) return false;
+  return [...value].every(
+    (character) =>
+      (character >= "0" && character <= "9") ||
+      (character >= "a" && character <= "z") ||
+      (character >= "A" && character <= "Z") ||
+      character === "-" ||
+      character === "_",
+  );
+}
+
+/** A reply correlation, or the reason it cannot be one. */
+export function checkReplyTo(
+  replyTo: string | undefined,
+): { ok: true; replyTo?: string } | { ok: false; because: string } {
+  // Absent means "I expect no reply", which is a send. It does not mean "reply to
+  // nobody": there is no such message to answer.
+  if (replyTo === undefined) return { ok: true };
+  if (!isSafeSessionId(replyTo)) {
+    return {
+      ok: false,
+      because:
+        `"${replyTo}" is not a session id: a reply correlation must be 1-64 characters of ` +
+        `letters, digits, "-" or "_", which is the alphabet the peer accepts`,
+    };
+  }
+  return { ok: true, replyTo };
 }

@@ -87,3 +87,33 @@ both directions.
 **Open question for whoever owns the daemon:** is adding `replyTo` to
 `/federation/sessions/{id}/prompt` acceptable, or does the body stay `{"text"}`? That
 decides whether B is a small unit or a protocol change, and it is not ours to decide.
+
+## Implemented: the sending half, and the half that is not ours
+
+`replyTo` now travels as its own field:
+
+```
+{"text":"hola","replyTo":"ask-42"}      with a correlation
+{"text":"hola"}                         absent, which means "I expect no reply"
+```
+
+Three properties, each with a test: it is a field and never inside the text; absent
+means a send and not a reply to nobody; and it is validated against the peer's own
+alphabet (1-64 of `[A-Za-z0-9_-]`, `main.rs:4955`) before anything is sent, so a bad
+correlation is refused with the reason instead of becoming a `not-listed` about a
+session nobody asked about.
+
+**The half that is not ours, and it matters:** the peer's prompt body is
+
+```rust
+#[derive(serde::Deserialize)]
+struct Prompt { text: String }
+```
+
+with no `deny_unknown_fields`, so **today `replyTo` is silently discarded** on arrival.
+The field is sent correctly and dropped at the far end. Until that struct grows the
+field and carries it to the session, asking over federation is still a send with
+extra bytes -- and nothing reports it, because an ignored field is not an error.
+
+That is the same shape as every defect this cycle corrected, now on a protocol
+boundary: the sender is right, and the receiver says nothing.

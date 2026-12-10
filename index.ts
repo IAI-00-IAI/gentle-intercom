@@ -1937,11 +1937,14 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         };
       }
       if (federatedTarget) {
-        if (attachments?.length || replyTo || supersedes || retryOf || noWake) {
+        // `replyTo` is carried: it is a correlation, not a destination, and the body
+        // takes it as its own field. The rest are refused rather than dropped, because
+        // silence about a field that did not cross loses content without saying so.
+        if (attachments?.length || supersedes || retryOf || noWake) {
           return {
             content: [{
               type: "text",
-              text: "A federated send carries text only today: attachments, replies, supersedes and noWake are local or SSH features.",
+              text: "A federated send carries text and a reply correlation today: attachments, supersedes, retryOf and noWake are local or SSH features.",
             }],
             details: { error: true, federated: true },
           };
@@ -1950,6 +1953,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
           federatedTarget,
           message,
           createCompanionDeps(companionAdminUrl()),
+          replyTo === undefined ? {} : { replyTo },
         );
         if (!federated.delivered) {
           // Naming the kind and its reason is the whole value: a federated prompt cannot
