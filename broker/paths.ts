@@ -37,8 +37,21 @@ export function getAgentDirPath(
   return isAbsolute(configured) ? configured : resolve(cwd, configured);
 }
 
+/**
+ * Where this package keeps its runtime state: the broker socket, its pid, the ask
+ * records and the session roster.
+ *
+ * Named after this package, not "intercom". It derives from nicobailon's pi-intercom and
+ * has to be able to run beside it: two packages sharing one directory means one broker,
+ * one socket and one roster, so the second one to start finds the first one's broker and
+ * the two fight over it. The directory is what keeps them apart, and the name is the
+ * directory, so it has to say which package it belongs to.
+ *
+ * The protocol name stays "pi-intercom" on the wire: the two speak the same protocol, and
+ * that is not what collides. Only the state is separate.
+ */
 export function getIntercomDirPath(agentDir: string = getAgentDirPath()): string {
-  return join(agentDir, "intercom");
+  return join(agentDir, "gentle-intercom");
 }
 
 export function shouldUseWindowsTcpTransport(

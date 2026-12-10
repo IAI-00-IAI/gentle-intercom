@@ -34,8 +34,8 @@ test("getAgentDirPath resolves relative PI_CODING_AGENT_DIR values from the call
   );
 });
 
-test("getIntercomDirPath points at the intercom runtime directory under the agent dir", () => {
-  assert.equal(getIntercomDirPath("/tmp/pi-agent"), join("/tmp/pi-agent", "intercom"));
+test("getIntercomDirPath points at this package runtime directory, so it can run beside pi-intercom", () => {
+  assert.equal(getIntercomDirPath("/tmp/pi-agent"), join("/tmp/pi-agent", "gentle-intercom"));
 });
 
 test("getBrokerSocketPath uses named pipe on Windows", () => {
@@ -46,7 +46,7 @@ test("getBrokerSocketPath uses named pipe on Windows", () => {
 
 test("getBrokerSocketPath uses broker.sock under PI_CODING_AGENT_DIR on non-Windows", () => {
   const socketPath = getBrokerSocketPath("linux", "/tmp/pi-agent");
-  assert.equal(socketPath, join("/tmp/pi-agent", "intercom", "broker.sock"));
+  assert.equal(socketPath, join("/tmp/pi-agent", "gentle-intercom", "broker.sock"));
 });
 
 test("Windows TCP transport is opt-in", () => {
