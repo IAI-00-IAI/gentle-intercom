@@ -824,6 +824,23 @@ class IntercomBroker {
               this.writeDeliveryFailure(socket, message.id, "Mutual ask refused: target session is already waiting for a reply from this session. Answer its pending ask with reply; a question can go in that reply.", "E_MUTUAL_ASK");
               break;
             }
+            // An ask to a session that is working is refused here, at the moment it is made,
+            // instead of being accepted and dying of old age. Measured 2026-12-11: a question to
+            // a busy session waited out its own timeout while the receiver was in a turn, and the
+            // answer arrived to a closed ask. A refusal that can be read beats a timeout that
+            // says nothing.
+            const targetStatus = target.info.status;
+            if (targetStatus !== undefined && targetStatus !== "idle") {
+              this.writeDeliveryFailure(
+                socket,
+                message.id,
+                `Ask refused: "${target.info.name ?? target.key}" is busy (${targetStatus}). ` +
+                  `A question would expire before it could be read. Send it without expecting a ` +
+                  `reply, or ask again when that session is idle.`,
+                "E_TARGET_BUSY",
+              );
+              break;
+            }
             this.writePendingAskRecord(message, fromSession, target.info, brokerReceivedAt);
             this.askEdges.set(message.id, {
               from: currentKey,
