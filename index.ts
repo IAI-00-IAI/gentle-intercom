@@ -3783,27 +3783,31 @@ Usage:
     }
   }
 
-  pi.registerCommand("intercom", {
+  // Prefixed, because Pi disambiguates a name collision by appending :1 and :2 in load
+  // order -- which takes the choice away from this extension. Verified by SHELLY in
+  // runner.js:568-580: the colon is Pi's, not a convention, and a name that already
+  // contains one only imitates the format it is meant to avoid.
+  pi.registerCommand("gi-intercom", {
     description: "Open session intercom overlay",
     handler: async (_args, ctx) => openIntercomOverlay(ctx),
   });
 
-  pi.registerCommand("intercom-id", {
+  pi.registerCommand("gi-intercom-id", {
     description: "Insert a stable pi-intercom handoff snippet for this session into the editor",
     handler: async (_args, ctx) => insertIntercomId(ctx),
   });
 
-  pi.registerCommand("intercom-pool", {
+  pi.registerCommand("gi-intercom-pool", {
     description: "Show or switch this session's intercom pool (usage: /intercom-pool, /intercom-pool <name>, or /intercom-pool default)",
     handler: async (args, ctx) => runIntercomPoolCommand(args, ctx),
   });
 
-  pi.registerCommand("alias", {
+  pi.registerCommand("gi-alias", {
     description: "Set the current session alias (usage: /alias <name> or /alias menu)",
     handler: async (args, ctx) => setIntercomAlias(args, ctx),
   });
 
-  pi.registerCommand("handover", {
+  pi.registerCommand("gi-handover", {
     description: "Summarize this session and hand it over to another session (usage: /handover to pick a session, or /handover <target or project path> [next task])",
     handler: async (args, ctx) => runHandoverCommand(args, ctx),
   });
