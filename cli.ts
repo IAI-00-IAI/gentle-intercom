@@ -20,6 +20,7 @@
  */
 
 import { pathToFileURL } from "node:url";
+import { getIntercomDirPath } from "./broker/paths.ts";
 import { IntercomClient } from "./broker/client.ts";
 import { loadConfig } from "./config.ts";
 import {
@@ -224,7 +225,18 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
     await deps.client.connect(buildCliRegistration(registrationName, Date.now(), Boolean(relayEnvelope)));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return reportFailure(`cannot reach the local intercom broker: ${message}\nis a pi session with pi-intercom loaded currently running on this machine?`);
+    // Name the directory it looked in, and the variable that changes it. Measured
+    // 2026-12-11: a CLI run from a shell without PI_CODING_AGENT_DIR looked in
+    // ~/.pi/agent, found no broker, and the message asked whether a session was running
+    // -- which it was, on a different home. The answer was in the path, not in the
+    // question.
+    const searched = getIntercomDirPath();
+    return reportFailure(
+      `cannot reach the local intercom broker: ${message}\n` +
+        `looked in: ${searched}\n` +
+        `if a pi session is running with a different agent directory, set ` +
+        `PI_CODING_AGENT_DIR to it (for gentle-shell it is ~/.gentle-shell/agent).`,
+    );
   }
 
   try {
