@@ -1484,7 +1484,16 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       emitMessageReceipt(entry.message.id, "expired", "session context no longer active before injection");
       return;
     }
-    const injectedMessage = { ...entry.message, injectedAt: Date.now() };
+    let injectedMessage: typeof entry.message;
+    try {
+      const injectedMessage = { ...entry.message, injectedAt: Date.now() };
+    } catch (error) {
+      dbg(entry.message.id, "S6a0.SPREAD.THREW", () =>
+        error instanceof Error
+          ? `${error.name}: ${error.message} @ ${error.stack?.split("\n")[1]?.trim() ?? "?"}`
+          : String(error));
+      throw error;
+    }
     dbg(entry.message.id, "S6a.injectedMessage");
     const replyCommand = delivery === "steer" && entry.replyCommand && entry.message.expectsReply
       ? intercomCallHint(config.toolExposure, `intercom({ action: "reply", replyTo: ${JSON.stringify(entry.message.id)}, message: "..." })`)
