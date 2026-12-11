@@ -7,7 +7,7 @@
 Direct 1:1 messaging between pi sessions on the same machine. Send context, findings, or requests from one session to another — whether you're driving the conversation or letting agents coordinate.
 
 ```text
-User flow: press Alt+M or run /intercom to pick a session and send a message
+User flow: press Alt+M or run /gi-intercom to pick a session and send a message
 ```
 
 ## Why
@@ -767,3 +767,23 @@ Use pi-messenger for multi-agent swarms working on a shared task. Use gentle-int
 - **No attachments UI** — `file`, `snippet`, and `context` attachments are supported in the protocol, but not in the compose overlay
 - **Only connected sessions appear** — The list shows Pi sessions that have loaded `gentle-intercom` and successfully registered with the broker, not every open Pi process on the machine
 - **Broker lifecycle** — The broker auto-spawns on first use and exits once no sessions are connected and its mailbox is empty; sessions reconnect automatically if the broker restarts
+
+## Installing from a working copy: pin it with `file:`
+
+Install this package into an agent directory with a `file:` dependency, never a version
+range:
+
+```json
+{ "gentle-intercom": "file:../../../Trabajo/IAI/gentle-intercom" }
+```
+
+**A range silently changes which code runs.** Measured 2026-12-11: `"pi-intercom":
+"^0.19.0"` in an agent's `package.json` made `npm install` fetch a published copy from
+before a runtime-path change, and freeze it. Two processes then loaded two versions of
+`broker/paths.ts`, computed two different socket paths, and each saw only the sessions on
+its own broker -- with no error anywhere, and both rosters correct from where they were
+read. The symptom was "the intercom does not reach me", intermittently.
+
+`file:` keeps a link to the tree you edit. A range keeps a copy of whatever the registry
+had. If you add a dependency to an agent's `package.json`, check that the packages you
+own are still `file:`.
