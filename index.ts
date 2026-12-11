@@ -731,7 +731,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   // Says which build is actually running. Every diagnosis so far assumed the loaded code
   // was the committed one, and a message that reaches one log but not the next can only
   // mean the process is running something else.
-  try {
+  if (process.env.GENTLE_INTERCOM_DEBUG) try {
     appendFileSync(
       joinPath(getIntercomDirPath(), "wake-debug.log"),
       `[intercom-debug] ${new Date().toISOString()} stage=loaded pid=${process.pid} ` +
@@ -1437,6 +1437,10 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
    * break delivery, or that can vanish, has already cost a day.
    */
   function dbg(messageId: string, stage: string, data?: () => string): void {
+    // Off unless asked for. It lives in the delivery path, so it stays cheap and silent by
+    // default: GENTLE_INTERCOM_DEBUG=1 turns it back on, and the instrument that found
+    // three bugs in one night is worth keeping behind a flag rather than deleting.
+    if (!process.env.GENTLE_INTERCOM_DEBUG) return;
     const seq = ++dbgSeq;
     const head = `[dbg] ${new Date().toISOString()} #${seq} ${stage} id=${messageId}`;
     try {
