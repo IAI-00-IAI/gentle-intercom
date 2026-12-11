@@ -1421,19 +1421,38 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
    * and it can be read from outside the process. Called before the early returns, because
    * those are where a message vanishes without a trace.
    */
-  function logWakeDecision(entry: InboundMessageEntry, stage: string, detail = ""): void {
+  function logWakeDecision(
+    entry: InboundMessageEntry,
+    stage: string,
+    detail?: () => string,
+  ): void {
     try {
+      // The detail is built inside the try, not before the call. A template that throws
+      // while being assembled takes the caller down with it, and that is exactly what
+      // happened: the two logs with an interpolated detail never appeared, while the bare
+      // one did, and the exception it raised was swallowed by a catch that could not see it.
+      const extra = detail ? ` ${detail()}` : "";
       appendFileSync(
         joinPath(getIntercomDirPath(), "wake-debug.log"),
         `[intercom-debug] ${new Date().toISOString()} stage=${stage} id=${entry.message.id} ` +
           `from=${JSON.stringify(entry.from.name ?? entry.from.id)} ` +
           `noWake=${Boolean(entry.message.noWake)} ` +
           `inboundTrigger=${JSON.stringify(config.inboundTrigger)}` +
-          (detail ? ` ${detail}` : "") +
+          extra +
           "\n",
       );
-    } catch {
-      // A diagnostic that breaks delivery would be worse than no diagnostic.
+    } catch (error) {
+      // A diagnostic that breaks delivery would be worse than no diagnostic: record that
+      // it failed, and how, instead of vanishing.
+      try {
+        appendFileSync(
+          joinPath(getIntercomDirPath(), "wake-debug.log"),
+          `[intercom-debug] ${new Date().toISOString()} stage=${stage} DETAIL_FAILED ` +
+            `${error instanceof Error ? error.message : String(error)}\n`,
+        );
+      } catch {
+        // nothing left to do
+      }
     }
   }
 
