@@ -6,6 +6,8 @@ import { Text } from "@earendil-works/pi-tui";
 import { IntercomClient, IntercomSessionHeldError, type SendResult } from "./broker/client.ts";
 import { spawnBrokerIfNeeded } from "./broker/spawn.ts";
 import { getIntercomDirPath } from "./broker/paths.ts";
+import { decideWake } from "./broker/wake.ts";
+import { levelFor } from "./broker/peer-levels.ts";
 import { appendFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { shouldReclaimWhileBlocked } from "./broker/session-reclaim.ts";
@@ -1486,7 +1488,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     }
     let injectedMessage: typeof entry.message;
     try {
-      const injectedMessage = { ...entry.message, injectedAt: Date.now() };
+      injectedMessage = { ...entry.message, injectedAt: Date.now() };
     } catch (error) {
       dbg(entry.message.id, "S6a0.SPREAD.THREW", () =>
         error instanceof Error
