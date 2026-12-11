@@ -1424,45 +1424,37 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
    * and it can be read from outside the process. Called before the early returns, because
    * those are where a message vanishes without a trace.
    */
-  function logWakeDecision(
-    entry: InboundMessageEntry,
-    stage: string,
-    detail?: () => string,
-  ): void {
+  /** Global sequence, so the order of events is unambiguous even across processes. */
+  let dbgSeq = 0;
+
+  /**
+   * One line per event on the inbound path, into this package's state directory.
+   *
+   * Deliberately paranoid: the data is built inside the try, a failure is recorded rather
+   * than thrown, and the fallback is a bare line that cannot fail. A diagnostic that can
+   * break delivery, or that can vanish, has already cost a day.
+   */
+  function dbg(messageId: string, stage: string, data?: () => string): void {
+    const seq = ++dbgSeq;
+    const head = `[dbg] ${new Date().toISOString()} #${seq} ${stage} id=${messageId}`;
     try {
-      // The detail is built inside the try, not before the call. A template that throws
-      // while being assembled takes the caller down with it, and that is exactly what
-      // happened: the two logs with an interpolated detail never appeared, while the bare
-      // one did, and the exception it raised was swallowed by a catch that could not see it.
-      const extra = detail ? ` ${detail()}` : "";
-      appendFileSync(
-        joinPath(getIntercomDirPath(), "wake-debug.log"),
-        `[intercom-debug] ${new Date().toISOString()} stage=${stage} id=${entry.message.id} ` +
-          `from=${JSON.stringify(entry.from.name ?? entry.from.id)} ` +
-          `noWake=${Boolean(entry.message.noWake)} ` +
-          `inboundTrigger=${JSON.stringify(config.inboundTrigger)}` +
-          extra +
-          "\n",
-      );
+      const extra = data ? ` ${data()}` : "";
+      appendFileSync(joinPath(getIntercomDirPath(), "wake-debug.log"), `${head}${extra}\n`);
     } catch (error) {
-      // A diagnostic that breaks delivery would be worse than no diagnostic: record that
-      // it failed, and how, instead of vanishing.
       try {
-        appendFileSync(
-          joinPath(getIntercomDirPath(), "wake-debug.log"),
-          `[intercom-debug] ${new Date().toISOString()} stage=${stage} DETAIL_FAILED ` +
-            `${error instanceof Error ? error.message : String(error)}\n`,
-        );
+        const why = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        appendFileSync(joinPath(getIntercomDirPath(), "wake-debug.log"), `${head} DATA_FAILED ${why}\n`);
       } catch {
-        // nothing left to do
+        // nothing left; do not break the caller
       }
     }
   }
 
+
   function sendIncomingMessage(entry: InboundMessageEntry, delivery: "trigger" | "steer", generation = runtimeGeneration, forceTrigger = false): void {
     // Bare entry marker, no interpolation: if this does not appear, the call never
     // happens; if it appears and the next line does not, the guard is what stops it.
-    logWakeDecision(entry, "entered-sendIncomingMessage");
+    dbg(entry.message.id, "S5.sendIncomingMessage.enter");
     // getLiveContext evaluates `disposed || shuttingDown || generation !== runtimeGeneration || !ctx`
     // OUTSIDE its own try. If any of those throws -- a getter, a Proxy, a stale binding --
     // the exception leaves this function with no receipt, no log and no injection, which is
@@ -1471,17 +1463,15 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     try {
       guardTripped = runtimeStarted && !getLiveContext(runtimeContext, generation);
     } catch (error) {
-      logWakeDecision(entry, "guard-threw", () =>
-        `${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
-      );
+      dbg(entry.message.id, "S6.guard.THREW", () => (error instanceof Error ? `${error.name}: ${error.message}` : String(error)));
       throw error;
     }
-    logWakeDecision(entry, "guard-evaluated", () => `tripped=${guardTripped}`);
+    dbg(entry.message.id, "S6.guard", () => `tripped=${guardTripped} runtimeStarted=${runtimeStarted}`);
     if (guardTripped) {
       // Which of the five reasons getLiveContext returns null. Logged here because this
       // is the return where an inbound message actually dies: the earlier stage=idle line
       // proves it arrived, and this one says why it never reached the session.
-      logWakeDecision(entry, "expired-before-injection", () =>
+      dbg(entry.message.id, "S7.EXPIRED-before-injection", () =>
         `disposed=${disposed} shuttingDown=${shuttingDown} ` +
           `generationMismatch=${generation !== runtimeGeneration} ` +
           `ctxNull=${runtimeContext === null} ` +
@@ -1538,21 +1528,15 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     const liveContext = getLiveContext(runtimeContext, generation);
     const idleNow = liveContext?.isIdle() === true;
     const startTurn = wakeWithTriggerTurn && idleNow && wantsWake;
-    logWakeDecision(
-      entry,
-      "decision",
+    dbg(entry.message.id, "S8.decision", () =>
       `delivery=${JSON.stringify(delivery)} idleNow=${idleNow} wakeWithTriggerTurn=${wakeWithTriggerTurn} ` +
         `wake=${wakeDecision.wake}` +
         (wakeDecision.wake ? "" : ` gate=${JSON.stringify(wakeDecision.gate)}`) +
         ` wantsWake=${wantsWake} trigger=${trigger} startTurn=${startTurn} ` +
         `liveContext=${liveContext === undefined ? "undefined" : "present"} ` +
-        `peerLevel=${JSON.stringify(levelFor(peerName, config.peerLevels))}`,
-    );
-    // Temporary diagnosis, on while GENTLE_INTERCOM_DEBUG is set. Five causes have been
-    // ruled out from outside and the sixth lives only inside this process, so the next
-    // message has to print the whole decision instead of leaving it to be inferred.
-    // Remove once the wake is understood.
+        `peerLevel=${JSON.stringify(levelFor(peerName, config.peerLevels))}`);
     const triggerContext = startTurn || trigger || idleNow ? liveContext : undefined;
+    dbg(entry.message.id, "S9.before.sendMessage", () => `mode=${startTurn ? "triggerTurn" : trigger ? "plain" : "steer"}`);
     pi.sendMessage(
       {
         customType: "intercom_message",
@@ -1574,6 +1558,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         // written here so nobody reads integration where there is a boundary.
         pi.sendUserMessage("New intercom message above.", { deliverAs: "steer" });
     }
+    dbg(injectedMessage.id, "S10.INJECTED");
     emitMessageReceipt(injectedMessage.id, "injected");
   }
   function sendIncomingBrokerMessage(entry: InboundMessageEntry, delivery: "trigger" | "steer", generation = runtimeGeneration): void {
@@ -1584,14 +1569,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     // Logged BEFORE the early return, because that return is where a message disappears
     // without a trace: no receipt, no notice, nothing. A diagnostic placed after it can
     // only observe the cases that were already going to work.
-    logWakeDecision(
-      entry,
-      activeContext === undefined
-        ? "no-live-context"
-        : activeContext.isIdle()
-          ? "idle"
-          : "busy",
-    );
+    dbg(entry.message.id, "S4.deliver.enter", () =>
+      `context=${activeContext === undefined ? "undefined" : activeContext.isIdle() ? "idle" : "busy"}`);
     if (!activeContext) return;
     if (!activeContext.isIdle()) {
       if (!activeContext.hasUI) {
@@ -1647,6 +1626,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     }
   }
   function handleIncomingMessage(ctx: ExtensionContext, from: SessionInfo, message: Message): void {
+    dbg(message.id, "S3.handle.enter");
     const messageGeneration = runtimeGeneration;
     const liveContext = getLiveContext(ctx, messageGeneration);
     if (!liveContext) {
@@ -1690,8 +1670,10 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     const entry = { from, message: receivedMessage, replyCommand, bodyText };
     // Busy without an agent run cannot steer; manual compaction can discard an appended custom entry.
     if (heldInboundMessages.length > 0 || (!liveContext.isIdle() && (!agentRunning || (config.busyDelivery === "human-first" && liveContext.hasUI)))) {
+      dbg(entry.message.id, "S4b.HOLD", () => `held=${heldInboundMessages.length} idle=${liveContext.isIdle()} agentRunning=${agentRunning}`);
       holdIncomingBrokerMessage(entry, liveContext, messageGeneration);
     } else {
+      dbg(entry.message.id, "S4b.DELIVER");
       deliverIncomingBrokerMessage(entry, liveContext, messageGeneration);
     }
   }
@@ -1774,7 +1756,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       }
     });
     nextClient.on("message", (from, message) => {
+      dbg(message.id, "S1.broker.message", () => `from=${JSON.stringify(from.name ?? from.id)} expectsReply=${Boolean(message.expectsReply)}`);
       const liveContext = getLiveContext();
+      dbg(message.id, "S2.receipt.context", () => `live=${liveContext !== null} clientMatches=${client === nextClient}`);
       if (client !== nextClient) {
         return;
       }
