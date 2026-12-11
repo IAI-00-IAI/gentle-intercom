@@ -1463,13 +1463,25 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     // Bare entry marker, no interpolation: if this does not appear, the call never
     // happens; if it appears and the next line does not, the guard is what stops it.
     logWakeDecision(entry, "entered-sendIncomingMessage");
-    if (runtimeStarted && !getLiveContext(runtimeContext, generation)) {
+    // getLiveContext evaluates `disposed || shuttingDown || generation !== runtimeGeneration || !ctx`
+    // OUTSIDE its own try. If any of those throws -- a getter, a Proxy, a stale binding --
+    // the exception leaves this function with no receipt, no log and no injection, which is
+    // exactly the silence observed. Wrapping it says what it was.
+    let guardTripped: boolean;
+    try {
+      guardTripped = runtimeStarted && !getLiveContext(runtimeContext, generation);
+    } catch (error) {
+      logWakeDecision(entry, "guard-threw", () =>
+        `${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
+      );
+      throw error;
+    }
+    logWakeDecision(entry, "guard-evaluated", () => `tripped=${guardTripped}`);
+    if (guardTripped) {
       // Which of the five reasons getLiveContext returns null. Logged here because this
       // is the return where an inbound message actually dies: the earlier stage=idle line
       // proves it arrived, and this one says why it never reached the session.
-      logWakeDecision(
-        entry,
-        "expired-before-injection",
+      logWakeDecision(entry, "expired-before-injection", () =>
         `disposed=${disposed} shuttingDown=${shuttingDown} ` +
           `generationMismatch=${generation !== runtimeGeneration} ` +
           `ctxNull=${runtimeContext === null} ` +
@@ -1478,8 +1490,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
             Boolean(currentSessionId) &&
             runtimeContext.sessionManager.getSessionId() !== currentSessionId
           } ` +
-          `gen=${generation} runtimeGen=${runtimeGeneration}`,
-      );
+          `gen=${generation} runtimeGen=${runtimeGeneration}`,);
       emitMessageReceipt(entry.message.id, "expired", "session context no longer active before injection");
       return;
     }
