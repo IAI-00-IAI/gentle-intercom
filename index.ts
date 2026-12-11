@@ -3588,7 +3588,7 @@ Usage:
     const liveContext = getLiveContext(ctx, commandGeneration);
     if (!liveContext) return;
     if (!liveContext.hasUI || (liveContext as ExtensionContext & { mode?: string }).mode !== "tui") {
-      notifyCommand(liveContext, "/handover requires the interactive terminal UI; use the intercom tool's handover action instead.", "error", commandGeneration);
+      notifyCommand(liveContext, "/gi-handover requires the interactive terminal UI; use the intercom tool's handover action instead.", "error", commandGeneration);
       return;
     }
     const input = args.trim();
