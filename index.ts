@@ -1501,17 +1501,26 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     // node's level for the peer, and whether this session accepts being cut. The
     // decision and its wording live in broker/wake.ts; here it is only applied.
     const peerName = entry.from.name || entry.from.id;
-    const wakeDecision = decideWake({
-      wakeRequested: !entry.message.noWake,
-      peerLevel: levelFor(peerName, config.peerLevels),
-      // Read before deciding, because whether a turn is running changes what the level
-      // means: `read` protects a running turn from being cut, and has nothing to say
-      // about waking a session that is doing nothing.
-      sessionIsIdle: getLiveContext(runtimeContext, generation)?.isIdle() === true,
-      // Interactive runs accept a turn boundary; the held-peer queue is what makes
-      // that safe, and it is not the same thing as cutting into the middle of a turn.
-      sessionAcceptsInterrupt: true,
-    });
+    let wakeDecision: ReturnType<typeof decideWake>;
+    try {
+      const wakeDecision = decideWake({
+        wakeRequested: !entry.message.noWake,
+        peerLevel: levelFor(peerName, config.peerLevels),
+        // Read before deciding, because whether a turn is running changes what the level
+        // means: `read` protects a running turn from being cut, and has nothing to say
+        // about waking a session that is doing nothing.
+        sessionIsIdle: getLiveContext(runtimeContext, generation)?.isIdle() === true,
+        // Interactive runs accept a turn boundary; the held-peer queue is what makes
+        // that safe, and it is not the same thing as cutting into the middle of a turn.
+        sessionAcceptsInterrupt: true,
+      });
+    } catch (error) {
+      dbg(entry.message.id, "S7b.DECIDEWAKE.THREW", () =>
+        error instanceof Error
+          ? `${error.name}: ${error.message} @ ${error.stack?.split("\n")[1]?.trim() ?? "?"}`
+          : String(error));
+      throw error;
+    }
     if (!wakeDecision.wake) {
       // Not injected is not lost: the message is still recorded and still shown, and it
       // travels with the gate that refused it so the reader knows why it stayed quiet.
