@@ -1485,22 +1485,28 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       return;
     }
     const injectedMessage = { ...entry.message, injectedAt: Date.now() };
+    dbg(entry.message.id, "S6a.injectedMessage");
     const replyCommand = delivery === "steer" && entry.replyCommand && entry.message.expectsReply
       ? intercomCallHint(config.toolExposure, `intercom({ action: "reply", replyTo: ${JSON.stringify(entry.message.id)}, message: "..." })`)
       : entry.replyCommand;
+    dbg(entry.message.id, "S6b.replyCommand");
     const deliveredEntry = { ...entry, message: injectedMessage, replyCommand };
     replyTracker.queueTurnContext({ from: entry.from, message: injectedMessage, receivedAt: Date.now() });
+    dbg(entry.message.id, "S6c.replyTracker");
     const senderDisplay = injectedMessage.crossMachine
       ? `${relaySenderName(injectedMessage.crossMachine.origin)} · unverified cross-machine`
       : entry.from.name || entry.from.id.slice(0, 8);
+    dbg(entry.message.id, "S6d.senderDisplay");
     const replyInstruction = replyCommand
       ? `\n\nTo reply, use the intercom tool${config.toolExposure === "deferred" ? " from a codemode script" : ""}: ${replyCommand}`
       : "";
     const deliveryMetadata = formatInboundDeliveryMetadata(injectedMessage);
+    dbg(entry.message.id, "S6e.deliveryMetadata");
     // Three gates decide whether a message may interrupt: the sender's claim, this
     // node's level for the peer, and whether this session accepts being cut. The
     // decision and its wording live in broker/wake.ts; here it is only applied.
     const peerName = entry.from.name || entry.from.id;
+    dbg(entry.message.id, "S6f.peerName");
     let wakeDecision: ReturnType<typeof decideWake>;
     try {
       const wakeDecision = decideWake({
