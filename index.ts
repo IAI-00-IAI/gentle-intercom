@@ -1438,6 +1438,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   }
 
   function sendIncomingMessage(entry: InboundMessageEntry, delivery: "trigger" | "steer", generation = runtimeGeneration, forceTrigger = false): void {
+    // Bare entry marker, no interpolation: if this does not appear, the call never
+    // happens; if it appears and the next line does not, the guard is what stops it.
+    logWakeDecision(entry, "entered-sendIncomingMessage");
     if (runtimeStarted && !getLiveContext(runtimeContext, generation)) {
       // Which of the five reasons getLiveContext returns null. Logged here because this
       // is the return where an inbound message actually dies: the earlier stage=idle line
