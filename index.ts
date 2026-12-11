@@ -6,7 +6,8 @@ import { Text } from "@earendil-works/pi-tui";
 import { IntercomClient, IntercomSessionHeldError, type SendResult } from "./broker/client.ts";
 import { spawnBrokerIfNeeded } from "./broker/spawn.ts";
 import { getIntercomDirPath } from "./broker/paths.ts";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { shouldReclaimWhileBlocked } from "./broker/session-reclaim.ts";
 import { SessionListOverlay, type SessionListSelection } from "./ui/session-list.ts";
 import { HandoverPicker, type HandoverPickerResult, type RemoteSessionLister } from "./ui/handover-picker.ts";
@@ -732,8 +733,10 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     appendFileSync(
       joinPath(getIntercomDirPath(), "wake-debug.log"),
       `[intercom-debug] ${new Date().toISOString()} stage=loaded pid=${process.pid} ` +
-        `hasDecisionLog=${String(piIntercomExtension).includes("decision")} ` +
-        `hasExpiredLog=${String(piIntercomExtension).includes("expired-before-injection")}\n`,
+        // The mtime of the file that was actually loaded. A feature-name check said
+        // "true" for every build that had the log, which is every build after the log
+        // existed -- so it could not tell a fresh process from a stale one. This can.
+        `sourceMtime=${(() => { try { return statSync(fileURLToPath(import.meta.url)).mtime.toISOString(); } catch { return "unknown"; } })()}\n`,
     );
   } catch {
     // never break loading for a diagnostic
