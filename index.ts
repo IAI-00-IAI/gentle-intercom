@@ -1520,7 +1520,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     dbg(entry.message.id, "S6f.peerName");
     let wakeDecision: ReturnType<typeof decideWake>;
     try {
-      const wakeDecision = decideWake({
+      wakeDecision = decideWake({
         wakeRequested: !entry.message.noWake,
         peerLevel: levelFor(peerName, config.peerLevels),
         // Read before deciding, because whether a turn is running changes what the level
