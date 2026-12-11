@@ -31,7 +31,14 @@ export function getAgentDirPath(
 ): string {
   const configured = env.PI_CODING_AGENT_DIR?.trim();
   if (!configured) {
-    return join(homeDir, ".pi/agent");
+    // gentle-shell's home, not pi's. Decided by the owner on 2026-12-11:
+    // "~/.gentle-shell/agent is the one that counts; .pi is left over from when both
+    // existed, and we work in gentle now". The old default pointed at a directory where
+    // this package has no state, so a CLI run without the variable looked in a home that
+    // held nothing and reported that no session was running -- while the sessions were
+    // running, on the other home. PI_CODING_AGENT_DIR still displaces this; only the
+    // default changed.
+    return join(homeDir, ".gentle-shell/agent");
   }
 
   return isAbsolute(configured) ? configured : resolve(cwd, configured);

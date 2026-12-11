@@ -18,8 +18,12 @@ import {
   shouldUseWindowsTcpTransport,
 } from "./paths.ts";
 
-test("getAgentDirPath defaults to the pi agent directory under home", () => {
-  assert.equal(getAgentDirPath({}, "/home/rcroh"), join("/home/rcroh", ".pi/agent"));
+test("getAgentDirPath defaults to gentle-shell's agent directory, where the state is", () => {
+  // Changed 2026-12-11 by the owner's decision: "~/.gentle-shell/agent is the one that
+  // counts". The old default pointed at a home where this package keeps nothing, so a
+  // CLI run without PI_CODING_AGENT_DIR reported that no session was running while the
+  // sessions were running on the other home.
+  assert.equal(getAgentDirPath({}, "/home/rcroh"), join("/home/rcroh", ".gentle-shell/agent"));
 });
 
 test("getAgentDirPath honors PI_CODING_AGENT_DIR", () => {
