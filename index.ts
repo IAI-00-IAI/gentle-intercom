@@ -725,6 +725,19 @@ function getNamePollMs(): number {
   return 1000;
 }
 export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSION) {
+  // Says which build is actually running. Every diagnosis so far assumed the loaded code
+  // was the committed one, and a message that reaches one log but not the next can only
+  // mean the process is running something else.
+  try {
+    appendFileSync(
+      joinPath(getIntercomDirPath(), "wake-debug.log"),
+      `[intercom-debug] ${new Date().toISOString()} stage=loaded pid=${process.pid} ` +
+        `hasDecisionLog=${String(piIntercomExtension).includes("decision")} ` +
+        `hasExpiredLog=${String(piIntercomExtension).includes("expired-before-injection")}\n`,
+    );
+  } catch {
+    // never break loading for a diagnostic
+  }
   let client: IntercomClient | null = null;
   const wakeWithTriggerTurn = triggerTurnRunsPromptLifecycle(piVersion);
   const config: IntercomConfig = loadConfig();
