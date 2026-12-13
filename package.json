@@ -15,6 +15,7 @@
     "cross-machine-envelope.ts",
     "cross-machine-transport.ts",
     "federated-transport.ts",
+    "federated-inbound.ts",
     "index.ts",
     "types.ts",
     "config.ts",
