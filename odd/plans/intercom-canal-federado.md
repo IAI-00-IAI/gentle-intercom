@@ -450,3 +450,34 @@ recarga de la extensión el ReplyTracker vuelve vacío
    health_ok con capabilities es exactamente donde se dan de bruces una extensión
    vieja y un broker nuevo
 ```
+
+### A8 · Tres desenlaces del plazo, un límite escrito, y los ficheros de la vuelta
+
+**El plazo del emisor tiene que distinguir tres cosas, no dos:**
+```
+no pudo contestar   negativa con causa: grant revocado, peer inalcanzable, sesión cerrada
+no contestó         el plazo se agotó y se sabe si el peer seguía alcanzable
+se perdió           no hay evidencia de ninguna de las dos
+```
+**La tercera es la que produce un reinicio y la que hoy no existe en ningún sitio.** **Desde el emisor no se distingue «reinició» de «se cayó la red»: llamarlo «se perdió» es lo único honesto, y es mejor que elegir una causa por parecido.**
+
+**Límite conocido, y va en la ayuda del comando, no solo aquí:**
+
+> **Un `ask` federado en vuelo se pierde si el receptor reinicia. El emisor lo recibe como plazo agotado, no como respuesta.**
+
+**Un límite escrito se puede decidir; uno escondido se descubre en producción.**
+
+### Los ficheros de la ruta de vuelta, antes de tocarlos
+
+**Tres sitios, y ninguno más:**
+
+```
+index.ts         nuevo handler  pi.on("input", ...) -> handleFederatedInput
+                 solo actúa si claimsFederated(text); no toca la entrada normal
+reply-tracker.ts dos métodos: registrar un entrante federado con su ruta de vuelta
+                 (peer + sesión), y resolver por id de pregunta
+index.ts         la rama de `reply` que hoy habla con el broker: cuando el destino
+                 es una ruta federada, sale por sendFederated
+```
+
+**Y lo que NO se toca, dicho por adelantado: `resolveSessionTarget`, la resolución local de `:1252-1256`, las seis ramas del wake y `E_TARGET_BUSY`.**
