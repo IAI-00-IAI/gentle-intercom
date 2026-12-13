@@ -441,3 +441,138 @@ test("packed artifact contains an executable gentle-intercom bin and its runtime
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// Federated targets (plan F1)
+//
+// The CLI must parse what the extension parses. A copy would drift, and a CLI that
+// disagrees with the tool about what a target means is worse than no CLI at all.
+// ---------------------------------------------------------------------------
+
+const FED_FINGERPRINT = "d3b92f19b5e4d654eeb489efee644f74bbc52d3c105ea27b332f997ca5108cb2";
+const FED_SESSION = "01a25da3-49bd-70af-9fde-e28faa39e5cf";
+
+test("a federated target reaches the federated transport, never SSH", async () => {
+  const client = new FakeClient({ sessions: [] });
+  const out = new MemorySink();
+  const seen: Array<{ sessionId: string; peerPrefix: string; text: string }> = [];
+  let sshCalls = 0;
+  const code = await runCli(
+    ["send", "--to", `${FED_SESSION}@fed:${FED_FINGERPRINT}`, "--text", "hola"],
+    {
+      client,
+      out,
+      err: new MemorySink(),
+      federatedSend: async (target, text) => {
+        seen.push({ sessionId: target.sessionId, peerPrefix: target.peerPrefix, text });
+        return { delivered: true, peer: FED_FINGERPRINT, level: "write" };
+      },
+      crossMachineSend: async () => {
+        sshCalls += 1;
+        throw new Error("a federated target is not an SSH target");
+      },
+    },
+  );
+  assert.equal(code, 0);
+  assert.equal(sshCalls, 0);
+  assert.deepEqual(seen, [{ sessionId: FED_SESSION, peerPrefix: FED_FINGERPRINT, text: "hola" }]);
+  assert.match(out.text(), /at level "write"/);
+});
+
+test("a federated refusal names its kind and sends nothing", async () => {
+  const client = new FakeClient({ sessions: [] });
+  const err = new MemorySink();
+  let sshCalls = 0;
+  const code = await runCli(
+    ["send", "--to", `${FED_SESSION}@fed:${FED_FINGERPRINT}`, "--text", "hola"],
+    {
+      client,
+      out: new MemorySink(),
+      err,
+      // The level is read on the peer and write on the session: the intersection has to
+      // deny, because a refusal the caller cannot see is the same as silence.
+      federatedSend: async () => ({
+        delivered: false,
+        refusal: { kind: "read-only", because: `${FED_SESSION} is read-only for this peer` },
+      }),
+      crossMachineSend: async () => {
+        sshCalls += 1;
+        throw new Error("must not run");
+      },
+    },
+  );
+  assert.equal(code, 1);
+  assert.equal(sshCalls, 0);
+  assert.equal(client.sends.length, 0, "a refused federated send must not fall back to local delivery");
+  assert.match(err.text(), /read-only/);
+  assert.match(err.text(), /is read-only for this peer/);
+});
+
+test("a federated target without a fingerprint is named, not left to the SSH parser", async () => {
+  const client = new FakeClient({ sessions: [] });
+  const err = new MemorySink();
+  let sshCalls = 0;
+  const code = await runCli(["send", "--to", `${FED_SESSION}@fed:`, "--text", "hola"], {
+    client,
+    out: new MemorySink(),
+    err,
+    crossMachineSend: async () => {
+      sshCalls += 1;
+      throw new Error("must not run");
+    },
+  });
+  assert.equal(code, 1);
+  assert.equal(sshCalls, 0, "an incomplete federated target must not be read as a host name");
+  assert.match(err.text(), /needs a session and a peer fingerprint/);
+});
+
+test("ask refuses a federated target before connecting, because no answer can arrive", async () => {
+  const client = new FakeClient({ sessions: [] });
+  const err = new MemorySink();
+  const code = await runCli(["ask", "--to", `${FED_SESSION}@fed:${FED_FINGERPRINT}`, "--text", "?"], {
+    client,
+    out: new MemorySink(),
+    err,
+    federatedSend: async () => {
+      throw new Error("ask must not send");
+    },
+  });
+  assert.equal(code, 1);
+  assert.equal(client.registrations.length, 0, "a refused ask must not register with the broker");
+  assert.match(err.text(), /returns no answer/);
+});
+
+test("regression: a local send does not touch the federated transport", async () => {
+  const client = new FakeClient({ sessions: [sessionFixture({ name: "worker" })] });
+  let federatedCalls = 0;
+  const code = await runCli(["send", "--to", "worker", "--text", "build failed"], {
+    client,
+    out: new MemorySink(),
+    err: new MemorySink(),
+    federatedSend: async () => {
+      federatedCalls += 1;
+      throw new Error("must not run");
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(federatedCalls, 0);
+  assert.equal(client.sends.length, 1);
+});
+
+test("regression: name@machine still goes to SSH, not to the federation", async () => {
+  const client = new FakeClient();
+  let federatedCalls = 0;
+  const code = await runCli(["send", "--to", "reviewer@workstation", "--text", "hello"], {
+    client,
+    out: new MemorySink(),
+    err: new MemorySink(),
+    federatedSend: async () => {
+      federatedCalls += 1;
+      throw new Error("must not run");
+    },
+    crossMachineSend: async () => ({ machine: { label: "workstation", target: "workstation.example", enabled: true }, agent: { name: "reviewer" }, stdout: "" }),
+  });
+  assert.equal(code, 0);
+  assert.equal(federatedCalls, 0);
+  assert.equal(client.sends.length, 0);
+});

@@ -32,6 +32,14 @@ import {
 } from "./cross-machine-envelope.ts";
 import { sendCrossMachine, type CrossMachineDelivery } from "./cross-machine-transport.ts";
 import { parseCrossMachineTarget } from "./cross-machine-discovery.ts";
+import {
+  companionAdminUrl,
+  createCompanionDeps,
+  parseFederatedTarget,
+  sendFederated,
+  type FederatedSendResult,
+  type FederatedTarget,
+} from "./federated-transport.ts";
 import type { CrossMachineProvenance, Message, SessionInfo, SessionRegistration } from "./types.ts";
 
 export const CLI_USAGE = `usage: gentle-intercom <list|send|ask> [--to <name|session-id>] [--text <message>]
@@ -166,6 +174,12 @@ export interface CliDeps {
   err?: { write(chunk: string): unknown };
   readStdin?: () => Promise<string>;
   crossMachineSend?: (target: string, text: string, origin: ReturnType<typeof resolveOrigin>) => Promise<CrossMachineDelivery>;
+  /**
+   * One federated prompt. Injected so a test can see the call and its refusal without a
+   * peer, exactly as `crossMachineSend` is: the CLI owns the wording, the transport owns
+   * the protocol, and a test that needs a live peer tests nothing reliably.
+   */
+  federatedSend?: (target: FederatedTarget, text: string) => Promise<FederatedSendResult>;
   machineName?: string;
 }
 
@@ -211,9 +225,30 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
       relayEnvelope = parseRelayEnvelope(await (deps.readStdin ?? readProcessStdin)());
       if (relayEnvelope.target.includes("@")) throw new CliUsageError("relay target must be a local name or session id");
     }
+    // A federated target is resolved before the SSH one: both contain "@", and the SSH
+    // parser would read a signing fingerprint as a host name. Same order, and the same
+    // parser, as index.ts:2106-2111 -- a copy here would drift from the extension and a
+    // CLI that disagreed with the tool about what a target means is worse than no CLI.
+    const federated = opts.to ? parseFederatedTarget(opts.to) : null;
+    if (opts.to && opts.to.includes("@fed:") && !federated) {
+      // The one place a half-written target is caught by name: without this, `@fed:abc`
+      // falls through to the SSH parser and is reported as a bad host, which sends the
+      // reader to the wrong file.
+      throw new CliUsageError(
+        `Federated target "${opts.to}" needs a session and a peer fingerprint: <sessionId>@fed:<fingerprint>`,
+      );
+    }
+    if (opts.command === "ask" && federated) {
+      // Refused as a usage error, not attempted: the peer accepts text and returns an
+      // acknowledgement, so an `ask` would wait for an answer that has no way back.
+      throw new CliUsageError(
+        "ask does not reach a federated session yet: the peer acknowledges the text and " +
+          "returns no answer, so this would wait for a reply that cannot arrive",
+      );
+    }
     if (opts.command === "ask" && opts.to!.includes("@")) throw new CliUsageError("ask only supports local names or session ids");
     if (opts.command === "send" && opts.to!.includes("@")) {
-      parseCrossMachineTarget(opts.to!);
+      if (!federated) parseCrossMachineTarget(opts.to!);
       if (opts.noWake) throw new CliUsageError("--no-wake is not supported for cross-machine send");
     }
   } catch (error) {
@@ -271,6 +306,23 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
     }
 
     if (opts.command === "send") {
+      const federated = parseFederatedTarget(opts.to!);
+      if (federated) {
+        if (!deps.federatedSend) return reportFailure("federated delivery is unavailable");
+        const result = await deps.federatedSend(federated, opts.text as string);
+        if (!result.delivered) {
+          // The kind and its reason are the whole value: a federated prompt cannot be
+          // retried into success, so the caller has to be told which kind of refusal this
+          // is and whether waiting would change it.
+          return reportFailure(`federated delivery refused (${result.refusal.kind}): ${result.refusal.because}`);
+        }
+        if (opts.json) {
+          out.write(`${JSON.stringify({ ok: true, delivered: true, federated: true, peer: result.peer, level: result.level })}\n`);
+        } else {
+          out.write(`delivered to ${opts.to} at level "${result.level}"\n`);
+        }
+        return 0;
+      }
       if (opts.to!.includes("@")) {
         if (!deps.crossMachineSend) return reportFailure("cross-machine delivery is unavailable");
         try {
@@ -379,6 +431,10 @@ export async function runMain(argv: readonly string[] = process.argv.slice(2)): 
     crossMachineSend: (target, text, origin) => sendCrossMachine(target, text, origin, {
       remoteCommand: config.crossMachine.remoteCommand,
     }),
+    // The local daemon signs, because the Ed25519 key must not leave it: intercom asks
+    // itself and the daemon asks the peer. Same deps as the extension builds, so the CLI
+    // and the tool cannot disagree about how a federated send is addressed.
+    federatedSend: (target, text) => sendFederated(target, text, createCompanionDeps(companionAdminUrl())),
   });
 }
 

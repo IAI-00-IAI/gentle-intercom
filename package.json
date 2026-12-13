@@ -14,6 +14,7 @@
     "cross-machine-discovery.ts",
     "cross-machine-envelope.ts",
     "cross-machine-transport.ts",
+    "federated-transport.ts",
     "index.ts",
     "types.ts",
     "config.ts",
