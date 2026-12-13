@@ -834,6 +834,30 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       // Receipts are diagnostics; message handling should not fail when the sender disconnects.
     }
   }
+
+  /**
+   * One `queued` per message, whoever gets there first.
+   *
+   * Two places describe the same state: the hold ("held until delivery is safe") and the
+   * wake gate ("<gate>: <because>"). Emitting both made the receipt list say a message was
+   * queued at the moment it was being injected -- `queued, queued, injected` -- and a sender
+   * reading that cannot tell whether its message moved. The gate says "I do not wake", not
+   * "I do not deliver": it is the same status, so it is emitted once.
+   *
+   * Measured 2026-12-13: human-priority.pi.test.ts:285 expected
+   * [receiver_received, acknowledged, queued, injected] and saw two `queued`.
+   */
+  const queuedReceipts = new Set<string>();
+  function emitQueuedOnce(messageId: string, detail: string): void {
+    if (queuedReceipts.has(messageId)) return;
+    // A long-lived extension sees many messages; this is a dedupe window, not a log.
+    if (queuedReceipts.size > 1000) {
+      const oldest = queuedReceipts.values().next();
+      if (!oldest.done) queuedReceipts.delete(oldest.value);
+    }
+    queuedReceipts.add(messageId);
+    emitMessageReceipt(messageId, "queued", detail);
+  }
   function handleMessageControl(control: MessageControl): void {
     replyTracker.dismissPendingAsk(control.messageId);
     const supersededDetail = control.supersededBy ? `superseded by ${control.supersededBy}` : undefined;
@@ -1545,7 +1569,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     if (!wakeDecision.wake) {
       // Not injected is not lost: the message is still recorded and still shown, and it
       // travels with the gate that refused it so the reader knows why it stayed quiet.
-      emitMessageReceipt(entry.message.id, "queued", `${wakeDecision.gate}: ${wakeDecision.because}`);
+      emitQueuedOnce(entry.message.id, `${wakeDecision.gate}: ${wakeDecision.because}`);
     }
     const wantsWake = wakeDecision.wake && shouldTriggerInboundMessage(entry, forceTrigger);
     const trigger = delivery === "trigger" && wantsWake;
@@ -1649,7 +1673,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   }
   function holdIncomingBrokerMessage(entry: InboundMessageEntry, ctx: ExtensionContext, generation: number): void {
     heldInboundMessages.push(entry);
-    emitMessageReceipt(entry.message.id, "queued", "held until delivery is safe");
+    emitQueuedOnce(entry.message.id, "held until delivery is safe");
     if (!heldInboundTimer) {
       heldInboundTimer = setInterval(() => flushHeldInboundMessages(ctx, generation), 100);
       heldInboundTimer.unref();
