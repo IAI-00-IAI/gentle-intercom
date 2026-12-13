@@ -87,14 +87,14 @@ test("getBrokerSpawnOptions honors a custom agent directory with stderr ignored"
   const options = getBrokerSpawnOptions({ PI_CODING_AGENT_DIR: agentDir }, false);
   assert.equal(options.detached, true);
   assert.equal(options.stdio, "ignore");
-  assert.equal(options.cwd, path.join(agentDir, "intercom"));
+  assert.equal(options.cwd, path.join(agentDir, "gentle-intercom"));
   assert.equal(options.env.PI_CODING_AGENT_DIR, agentDir);
 });
 
 test("getBrokerSpawnOptions resolves relative PI_CODING_AGENT_DIR before changing cwd", () => {
   const options = getBrokerSpawnOptions({ PI_CODING_AGENT_DIR: "relative-agent" });
   const agentDir = path.resolve("relative-agent");
-  assert.equal(options.cwd, path.join(agentDir, "intercom"));
+  assert.equal(options.cwd, path.join(agentDir, "gentle-intercom"));
   assert.equal(options.env.PI_CODING_AGENT_DIR, agentDir);
 });
 

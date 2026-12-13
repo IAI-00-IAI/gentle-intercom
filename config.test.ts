@@ -24,7 +24,7 @@ test("loadConfig reads config below PI_CODING_AGENT_DIR", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
 
   try {
-    const intercomDir = join(root, "intercom");
+    const intercomDir = join(root, "gentle-intercom");
     mkdirSync(intercomDir, { recursive: true });
     writeFileSync(join(intercomDir, "config.json"), JSON.stringify({ status: "platform-test" }));
 
@@ -64,8 +64,8 @@ test("loadConfig defaults cross-machine routing", async () => {
 test("loadConfig accepts cross-machine overrides", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
-    mkdirSync(join(root, "intercom"), { recursive: true });
-    writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ crossMachine: {
+    mkdirSync(join(root, "gentle-intercom"), { recursive: true });
+    writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify({ crossMachine: {
       machineName: "laptop",
       remoteCommand: "/opt/tools/pi-intercom",
     } }));
@@ -83,8 +83,8 @@ test("loadConfig accepts cross-machine overrides", async () => {
 test("loadConfig accepts inboundTrigger replies policy", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
-    mkdirSync(join(root, "intercom"), { recursive: true });
-    writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ inboundTrigger: "replies", busyDelivery: "human-first" }));
+    mkdirSync(join(root, "gentle-intercom"), { recursive: true });
+    writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify({ inboundTrigger: "replies", busyDelivery: "human-first" }));
     await withAgentDir(root, () => {
       assert.equal(loadConfig().inboundTrigger, "replies");
       assert.equal(loadConfig().busyDelivery, "human-first");
@@ -97,8 +97,8 @@ test("loadConfig accepts inboundTrigger replies policy", async () => {
 test("loadConfig ignores obsolete toolVisibility values", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
-    mkdirSync(join(root, "intercom"), { recursive: true });
-    writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ toolVisibility: "lazy", replyHint: false }));
+    mkdirSync(join(root, "gentle-intercom"), { recursive: true });
+    writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify({ toolVisibility: "lazy", replyHint: false }));
     await withAgentDir(root, () => {
       assert.equal(loadConfig().replyHint, false);
     });
@@ -110,8 +110,8 @@ test("loadConfig ignores obsolete toolVisibility values", async () => {
 test("loadConfig accepts a restart-stable intercom id", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
-    mkdirSync(join(root, "intercom"), { recursive: true });
-    writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ stableId: " pinned-worker " }));
+    mkdirSync(join(root, "gentle-intercom"), { recursive: true });
+    writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify({ stableId: " pinned-worker " }));
     await withAgentDir(root, () => {
       assert.equal(loadConfig().stableId, "pinned-worker");
     });
@@ -123,8 +123,8 @@ test("loadConfig accepts a restart-stable intercom id", async () => {
 test("loadConfig rejects invalid inboundTrigger values", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
-    mkdirSync(join(root, "intercom"), { recursive: true });
-    writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ inboundTrigger: "prompt" }));
+    mkdirSync(join(root, "gentle-intercom"), { recursive: true });
+    writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify({ inboundTrigger: "prompt" }));
 
     await withAgentDir(root, () => {
       assert.throws(
@@ -140,8 +140,8 @@ test("loadConfig rejects invalid inboundTrigger values", async () => {
 test("loadConfig rejects empty cross-machine strings", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
-    mkdirSync(join(root, "intercom"), { recursive: true });
-    writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ crossMachine: { remoteCommand: "  " } }));
+    mkdirSync(join(root, "gentle-intercom"), { recursive: true });
+    writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify({ crossMachine: { remoteCommand: "  " } }));
     await withAgentDir(root, () => {
       assert.throws(() => loadConfig(), /"crossMachine.remoteCommand" must be a non-empty string/);
     });
@@ -153,8 +153,8 @@ test("loadConfig rejects empty cross-machine strings", async () => {
 test("loadConfig rejects invalid busyDelivery values", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
-    mkdirSync(join(root, "intercom"), { recursive: true });
-    writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ busyDelivery: "prompt" }));
+    mkdirSync(join(root, "gentle-intercom"), { recursive: true });
+    writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify({ busyDelivery: "prompt" }));
     await withAgentDir(root, () => {
       assert.throws(() => loadConfig(), /"busyDelivery" must be "steer" or "human-first"/);
     });
@@ -166,12 +166,12 @@ test("loadConfig rejects invalid busyDelivery values", async () => {
 test("loadConfig reads herdr.projectPlacement, defaulting to pane", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
-    mkdirSync(join(root, "intercom"), { recursive: true });
+    mkdirSync(join(root, "gentle-intercom"), { recursive: true });
     await withAgentDir(root, () => {
       assert.equal(loadConfig().herdr.projectPlacement, "pane");
-      writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ herdr: { projectPlacement: "space" } }));
+      writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify({ herdr: { projectPlacement: "space" } }));
       assert.equal(loadConfig().herdr.projectPlacement, "space");
-      writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ herdr: { projectPlacement: "tab" } }));
+      writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify({ herdr: { projectPlacement: "tab" } }));
       assert.throws(() => loadConfig(), /"herdr.projectPlacement" must be "pane" or "space"/);
     });
   } finally {
@@ -182,12 +182,12 @@ test("loadConfig reads herdr.projectPlacement, defaulting to pane", async () => 
 test("loadConfig defaults toolExposure to direct and accepts deferred", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
-    mkdirSync(join(root, "intercom"), { recursive: true });
+    mkdirSync(join(root, "gentle-intercom"), { recursive: true });
     await withAgentDir(root, () => {
       assert.equal(loadConfig().toolExposure, "direct");
-      writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ toolExposure: "deferred" }));
+      writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify({ toolExposure: "deferred" }));
       assert.equal(loadConfig().toolExposure, "deferred");
-      writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ toolExposure: "lazy" }));
+      writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify({ toolExposure: "lazy" }));
       assert.throws(() => loadConfig(), /"toolExposure" must be "direct" or "deferred"/);
     });
   } finally {

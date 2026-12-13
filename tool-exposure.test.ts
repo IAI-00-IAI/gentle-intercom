@@ -48,8 +48,8 @@ async function intercomExposure(config: Record<string, unknown> | undefined): Pr
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-exposure-"));
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
-    mkdirSync(join(root, "intercom"), { recursive: true });
-    if (config !== undefined) writeFileSync(join(root, "intercom", "config.json"), JSON.stringify(config));
+    mkdirSync(join(root, "gentle-intercom"), { recursive: true });
+    if (config !== undefined) writeFileSync(join(root, "gentle-intercom", "config.json"), JSON.stringify(config));
     process.env.PI_CODING_AGENT_DIR = root;
     const tools: Captured[] = [];
     const { default: piIntercomExtension } = await import("./index.ts");
