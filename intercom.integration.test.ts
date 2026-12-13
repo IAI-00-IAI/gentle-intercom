@@ -2295,7 +2295,7 @@ test("intercom-id inserts a stable handoff snippet into the editor", { concurren
   try {
     piIntercomExtension(harness.pi as never);
     await harness.emitLifecycle("session_start");
-    await harness.commands.get("intercom-id")!("", harness.ctx);
+    await harness.commands.get("gi-intercom-id")!("", harness.ctx);
     assert.match(editorText, /Existing note\n\nUse pi-intercom: intercom\(\{ action: "send", to: "session-child-test", message: "\.\.\." \}\)/);
     assert.match(notifications.at(-1) ?? "", /Inserted intercom contact target: session-child-test/);
     await harness.emitLifecycle("session_shutdown");
@@ -2320,7 +2320,7 @@ test("intercom-pool moves a running session between pools", { concurrency: false
       piIntercomExtension(harness.pi as never);
       await harness.emitLifecycle("session_start");
       const worker = await waitForSessionByName(planner, "pool-worker");
-      const poolCommand = harness.commands.get("intercom-pool")!;
+      const poolCommand = harness.commands.get("gi-intercom-pool")!;
       const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
       const run = (id: string, params: Record<string, unknown>) => intercomTool.execute(id, params, new AbortController().signal, undefined, harness.ctx);
 
@@ -2375,7 +2375,7 @@ test("alias names the current session, opens the local input menu, and appears i
       piIntercomExtension(harness.pi as never);
       await harness.emitLifecycle("session_start");
       const initial = await waitForSessionByName(planner, "alias-worker");
-      const aliasCommand = harness.commands.get("alias")!;
+      const aliasCommand = harness.commands.get("gi-alias")!;
 
       await aliasCommand("direct-worker", harness.ctx);
       const direct = await waitForSessionByName(planner, "direct-worker");
@@ -2445,7 +2445,7 @@ test("alias reports no-UI usage and current alias without hanging", { concurrenc
       piIntercomExtension(harness.pi as never);
       await harness.emitLifecycle("session_start");
       const initial = await waitForSessionByName(planner, "no-ui-worker");
-      const aliasCommand = harness.commands.get("alias")!;
+      const aliasCommand = harness.commands.get("gi-alias")!;
 
       await aliasCommand("no-ui-renamed", harness.ctx);
       const renamed = await waitForSessionByName(planner, "no-ui-renamed");
@@ -3237,7 +3237,7 @@ test("obsolete toolVisibility config never hides or reveals the intercom tool", 
       });
       assert.equal(inboundHarness.getActiveTools().includes("intercom"), true);
 
-      await overlayHarness.commands.get("intercom")!("", overlayHarness.ctx);
+      await overlayHarness.commands.get("gi-intercom")!("", overlayHarness.ctx);
       assert.equal(overlayStep, 2);
       assert.equal(overlayHarness.getActiveTools().includes("intercom"), true);
     } finally {
@@ -4085,7 +4085,7 @@ test("stale overlay work stops after same-session restart", { concurrency: false
     await harness.emitLifecycle("session_start");
     await waitForSessionByName(planner, "overlay-worker");
 
-    const overlayPromise = Promise.resolve(harness.commands.get("intercom")!("", harness.ctx));
+    const overlayPromise = Promise.resolve(harness.commands.get("gi-intercom")!("", harness.ctx));
     const deadline = Date.now() + 2000;
     while (!resolveFirstCustom && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
