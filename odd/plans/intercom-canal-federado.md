@@ -270,3 +270,51 @@ CONDICIÓN 2  un SHA fijado en la doc, nunca "main" ni un rango
 **Y el dato para la guía del operador, que hoy no está escrito:**
 
 > **Sin `gentle-intercom` la federación funciona. Lo que no verás es el canal entre agentes ni el contador de preguntas pendientes.**
+
+## 7. Addendum — F3 con las dos mitades (2026-12-13)
+
+**Ricardo precisó el requisito:** *«Podéis escribir en el feed, lo que falta es que tanto el envío como la respuesta se realicen por el canal del intercom.»*
+
+**La F3 escrita arriba solo cubre el lado del emisor.** **Falta el receptor, y hoy no tiene nada:** lo que llega al HP es **texto plano dentro de un mensaje de usuario**, con el origen en el prefijo. **No es una entidad del intercom.** **Y sin entidad no hay `replyTo` al que responder, porque `reply` necesita un id que en el broker del receptor no existe.**
+
+**Cuatro decisiones, con su motivo.**
+
+### A1 · ¿Dónde vive la entidad del entrante en el receptor?
+
+**En la extensión, junto a `replyTracker.recordIncomingMessage`, no en el broker.**
+
+**El broker es por máquina, no tiene concepto de peer y no tiene clave para firmar.** **Enseñarle federación sería crear la segunda autoridad que D1 descarta, y además el broker no ve este mensaje: llega por el companion, no por su socket.**
+
+**Consecuencia de diseño:** la entidad y la ruta de vuelta las crea la extensión; **la respuesta sale por `sendFederated`, no por el broker.**
+
+### A2 · ¿Quién genera el id de correlación, y cómo viaja?
+
+**Lo genera el emisor, y viaja en un CAMPO (`reply_to`), nunca dentro del texto.**
+
+**El texto lo lee el modelo y lo puede escribir cualquiera.** Un id de correlación en el texto es un valor que el receptor podría inventar, y entonces dos hilos distintos se cruzarían sin que nadie lo note.
+
+**El origen sigue escribiéndolo el servidor que recibe**, como hoy: es lo único que no se puede falsificar desde fuera. **Origen y correlación viajan por caminos distintos y con dueños distintos: el origen lo pone el receptor, la correlación la pone el emisor y solo se transporta.**
+
+**Y aquí está la condición de viabilidad de F3, que hay que decir antes de escribir código:** **hoy `postPrompt` ya envía `reply_to` como campo, y el companion lo descarta** (`struct Prompt { text }`). **Mientras el companion no conserve ese campo, la mitad del receptor no existe y la correlación no puede volver.** **No es un detalle de implementación: es el bloqueo conocido como unidad B.**
+
+### A3 · Cuando el emisor espera, ¿la respuesta se inyecta o se entrega al agente que llamó?
+
+**Se inyecta como mensaje de usuario en la sesión que espera**, igual que la respuesta de un `ask` local.
+
+**Entregarla «al agente que llamó» exigiría mantener abierta una llamada de herramienta mientras cruza una red: eso es exactamente el `ask` síncrono que D4 descartó, con el timeout mudo que `E_TARGET_BUSY` vino a matar.** **El `ReplyTracker` ya sabe entregar así; la respuesta federada solo tiene que alimentarlo.**
+
+### A4 · Si el receptor no puede contestar, ¿qué recibe el emisor?
+
+**Hoy: `cannot answer yet`. Y se queda.** **Es verdad hoy, y mañana sería una mentira por omisión: se quita cuando la respuesta exista, no antes.**
+
+**Cuando exista, el emisor recibe una espera con plazo y con la causa, distinguiendo dos cosas que no son la misma:**
+```
+no pudo contestar     grant revocado, peer inalcanzable, sesión cerrada   -> causa nombrada
+no contestó           el plazo se agotó y el peer seguía vivo             -> el plazo, dicho
+```
+
+**Nunca un timeout mudo.** **Y nunca una espera sin plazo:** una espera que se agota sin decir qué miraba es la que dejó 400 s sin diagnóstico.
+
+### Condición de viabilidad, en una línea
+
+**Si el companion no puede conservar un `reply_to` de extremo a extremo, F3 no existe y hay que decirlo antes de intentarla.** **Lo demás del plan (F1, F2, F4) no depende de eso, y por eso están entregadas y cerradas.**
