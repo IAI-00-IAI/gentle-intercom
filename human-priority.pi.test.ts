@@ -398,29 +398,36 @@ test("held peers hand off one triggered turn when a busy run ends without a turn
   }
 });
 
-test("a held ask answered during the busy run is dropped with an acknowledged receipt, not injected", { concurrency: false }, async () => {
+test("an ask to a busy session is refused where it is made, and accepted once idle", { concurrency: false }, async () => {
   const fixture = await setupFixture();
-  const worker = await fixture.createWorker("early-answer-worker");
+  const worker = await fixture.createWorker("busy-ask-worker");
   try {
-    const target = await fixture.waitForSession("early-answer-worker");
+    const target = await fixture.waitForSession("busy-ask-worker");
     const humanRun = worker.session.prompt("human task 1");
     await worker.waitForModelCall(1);
-    assert.equal((await fixture.planner.send(target.id, { messageId: "early-ask", text: "Early question?", expectsReply: true })).delivered, true);
-    await fixture.waitForReceipt("early-ask", "queued");
 
-    const intercomTool = worker.session.state.tools.find((tool) => tool.name === "intercom");
-    assert.ok(intercomTool, "intercom tool registered on the real session");
-    const result = await intercomTool.execute("early-reply", { action: "reply", replyTo: "early-ask", message: "Answered early." }, new AbortController().signal, undefined);
-    assert.equal((result.details as { delivered?: boolean } | undefined)?.delivered, true);
-    await waitFor(() => (fixture.receipts.get("early-ask") ?? []).includes("acknowledged:answered before injection"), "answered-before-injection receipt");
+    // Decision of 2026-12-11, and this test used to encode the opposite: an ask to a
+    // session that is working is refused at the moment it is made. It used to be accepted
+    // and held, and it waited out its own timeout while the receiver was in a turn, so the
+    // answer arrived at an ask that had already expired. A refusal that can be read beats
+    // a silence that cannot.
+    const refused = await fixture.planner.send(target.id, { messageId: "busy-ask", text: "Early question?", expectsReply: true });
+    assert.equal(refused.delivered, false, "an ask to a busy session is refused, not held");
+    assert.match(String(refused.reason ?? ""), /busy/i, "the refusal names the status it saw");
+    assert.match(
+      String(refused.reason ?? ""),
+      /without expecting a reply|when that session is idle/,
+      "the refusal names the way out, not only the obstacle",
+    );
+    assert.equal(statuses(fixture, "busy-ask").includes("queued"), false, "a refused ask is never queued");
 
     worker.releaseModel();
     await humanRun;
     await worker.waitForSettled(1);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.equal(worker.modelCalls(), 1, "no handoff turn for the answered ask");
-    assert.ok(!worker.modelInputs.some((input) => /Early question\?/.test(input.text)), "answered ask never reached the model");
-    assert.deepEqual(statuses(fixture, "early-ask").filter((status) => status !== "receiver_received"), ["acknowledged", "queued", "acknowledged"]);
+
+    // The rule is about busy, not about asks: the same ask is accepted once the session is idle.
+    const accepted = await fixture.planner.send(target.id, { messageId: "idle-ask", text: "Same question, idle?", expectsReply: true });
+    assert.equal(accepted.delivered, true, "the same ask is accepted when the session is idle");
   } finally {
     await worker.shutdown().finally(() => fixture.cleanup());
   }
@@ -434,7 +441,7 @@ test("cancelled and superseded held peers are dropped before injection", { concu
     const humanRun = worker.session.prompt("human task 1");
     await worker.waitForModelCall(1);
 
-    assert.equal((await fixture.planner.send(target.id, { messageId: "cancel-me", text: "cancel me", expectsReply: true })).delivered, true);
+    assert.equal((await fixture.planner.send(target.id, { messageId: "cancel-me", text: "cancel me" })).delivered, true);
     assert.equal((await fixture.planner.send(target.id, { messageId: "old-version", text: "old version" })).delivered, true);
     await fixture.waitForReceipt("cancel-me", "queued");
     await fixture.waitForReceipt("old-version", "queued");
