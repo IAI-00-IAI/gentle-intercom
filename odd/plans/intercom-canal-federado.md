@@ -295,7 +295,32 @@ CONDICIÓN 2  un SHA fijado en la doc, nunca "main" ni un rango
 
 **El origen sigue escribiéndolo el servidor que recibe**, como hoy: es lo único que no se puede falsificar desde fuera. **Origen y correlación viajan por caminos distintos y con dueños distintos: el origen lo pone el receptor, la correlación la pone el emisor y solo se transporta.**
 
-**Y aquí está la condición de viabilidad de F3, que hay que decir antes de escribir código:** **hoy `postPrompt` ya envía `reply_to` como campo, y el companion lo descarta** (`struct Prompt { text }`). **Mientras el companion no conserve ese campo, la mitad del receptor no existe y la correlación no puede volver.** **No es un detalle de implementación: es el bloqueo conocido como unidad B.**
+**Corrección medida el mismo día, 19:42, y sustituye a lo que escribí antes:** **el companion SÍ conserva el campo.** `PromptBody` (`main.rs:3920`) tiene `reply_to` con `rename = "replyTo"`, y `main.rs:1946` lo mete en el comando. **`struct Prompt` no existe en el árbol: era una afirmación del resumen de la sesión, y la escribí como si la hubiera medido.**
+
+**Lo que sí está medido, con código de salida:**
+
+```
+main.rs:1946   command["replyTo"] = json!(reply_to);      el companion lo escribe
+Pi, dist       grep -rn "replyTo"  ->  exit=1, 0 líneas   nadie lo lee
+companion src/ + ui/src   grep -rn "replyTo"  ->  exit=1, 0 líneas   nadie lo lee
+```
+
+**`exit=1` es «busqué y no hay», no «no terminé».** El primer intento sobre todo el árbol volvió vacío porque lo mató el timeout: un cero que significaba «no miré».
+
+**Así que el campo se escribe y no lo consume nadie, y el hueco no está donde yo lo puse:** **la extensión nunca recibe ese comando** — ve los mensajes que Pi le entrega, y ese comando no pasa por ella.
+
+**Dos caminos, y recomiendo el segundo:**
+
+```
+(i)  el companion lo pone en los metadatos del mensaje Y Pi lo pasa a las extensiones
+     -> dos cambios aguas arriba, uno en Pi, que hoy no conoce el campo
+(ii) el companion lo añade AL PREFIJO que ya escribe él mismo
+     -> un cambio, en la línea donde ya escribe el origen
+```
+
+**(ii) no es una concesión: es la corrección de un rechazo mío anterior.** En este addendum rechacé poner la correlación en el texto porque el emisor podría falsificarla. **Pero el prefijo no lo escribe el emisor: lo escribe el servidor que recibe, copiándolo del payload firmado que acaba de verificar.** Ahí no es falsificable, por la misma razón por la que el origen no lo es.
+
+**Coste de (ii): cero campos nuevos, cero cambios en Pi, un sitio que ya existe. Lo que cuesta: el id queda visible al modelo, igual que el origen, y el prefijo deja de ser solo procedencia.**
 
 ### A3 · Cuando el emisor espera, ¿la respuesta se inyecta o se entrega al agente que llamó?
 
