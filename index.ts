@@ -823,6 +823,12 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     return false;
   }
   function emitMessageReceipt(messageId: string, status: MessageReceiptStatus, detail?: string): void {
+    // A message that leaves the queue may legitimately be queued again: a held message
+    // that is dropped and re-held, or a redelivery after a receiver came back. Clearing
+    // the dedupe on the transition makes the guard say something about the state machine
+    // rather than something about elapsed time, so the size window stays memory
+    // management and is no longer the only thing keeping the guard honest.
+    if (status !== "queued") queuedReceipts.delete(messageId);
     try {
       client?.sendMessageReceipt({
         messageId,
