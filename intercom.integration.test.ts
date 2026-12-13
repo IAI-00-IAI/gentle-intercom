@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -56,7 +56,9 @@ process.env.PI_CODING_AGENT_DIR = sharedHomeDir;
 delete process.env.HERDR_PANE_ID;
 delete process.env.HC_TERMINAL_ID;
 const { IntercomClient, IntercomSessionHeldError } = await import("./broker/client.ts");
-const { getTsxLoaderPath } = await import("./broker/spawn.ts");
+const { getIntercomDirPath } = await import("./broker/paths.ts");
+const { getTsxLoaderPath, probeBrokerEndpoint } = await import("./broker/spawn.ts");
+const { getBrokerConnectTarget } = await import("./broker/paths.ts");
 const tsxImportArgs = ["--import", pathToFileURL(getTsxLoaderPath()).href];
 const { getAskTimeoutMs, getConfigPath } = await import("./config.ts");
 process.on("exit", () => {
@@ -103,6 +105,46 @@ function withIntercomScope<T>(scopeId: string | undefined, fn: () => T | Promise
 // Twelve markers, and the reason is a night of counting: a wait that expires says nothing
 // about WHERE it waited. Guarded by an env var so a normal run prints nothing.
 let setupEntries = 0;
+
+// A broker left alive by one test is not one failure: every later test in this file spawns its
+// own broker, finds the live pid, and is refused by assertNoLiveBroker. Measured 2026-12-13:
+// 106 tests passed, then the first refusal, and zero passed after that point -- a wall, not a
+// trickle. The failure appeared a hundred tests away from its cause.
+//
+// This reports it where it happens. It kills the leak too: a test that leaks a broker must fail
+// by its own name, and the tests after it must not be punished for it.
+afterEach(() => {
+  // The other half of the same wall. A test that leaves PI_CODING_AGENT_DIR pointing
+  // somewhere else makes every later test resolve the owner's live directory, find the real
+  // broker's pid, and be refused. Measured 2026-12-13: 106 passed, then nothing did.
+  if (process.env.PI_CODING_AGENT_DIR !== sharedHomeDir) {
+    const leaked = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = sharedHomeDir;
+    throw new Error(
+      `test left PI_CODING_AGENT_DIR=${leaked}; restored it to the fixture home so the next test is not refused`,
+    );
+  }
+});
+
+afterEach(() => {
+  const handles = (process as unknown as { _getActiveHandles(): unknown[] })._getActiveHandles();
+  const leaked = handles.filter((handle): handle is ChildProcess => {
+    if (typeof handle !== "object" || handle === null) return false;
+    const candidate = handle as ChildProcess;
+    return Array.isArray(candidate.spawnargs)
+      && candidate.spawnargs.some((arg) => typeof arg === "string" && arg.includes("broker"))
+      && candidate.exitCode === null
+      && candidate.signalCode === null;
+  });
+  if (leaked.length === 0) return;
+  for (const child of leaked) child.kill("SIGKILL");
+  throw new Error(
+    `leaked ${leaked.length} live broker(s) (pid ${leaked.map((c) => c.pid).join(", ")}; ` +
+      `args ${leaked.map((c) => c.spawnargs.join(" ").slice(-90)).join(" | ")}); ` +
+      `killed them so the next test is not refused by assertNoLiveBroker`,
+  );
+});
+
 function mark(n: string): void {
   if (process.env.IA_MARKS) console.error(`IA:${n}`);
 }
@@ -115,8 +157,29 @@ function mark(n: string): void {
 // The broker exits during startup, the rejection is caught, the catch kills a process that is
 // already dead, and then waits for its exit.
 async function waitForExit(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  await once(child, "exit").catch(() => undefined);
+  if (child.exitCode === null && child.signalCode === null) {
+    await once(child, "exit").catch(() => undefined);
+  }
+  // exitCode set means the process is gone, not that it has cleaned up after itself. The
+  // broker unlinks broker.pid on the way out, a moment later, and the next test spawns
+  // immediately: its broker reads a pid file whose process is dead and refuses to replace it
+  // (`assertNoLiveBroker`). Measured 2026-12-13: 106 tests passed, then a wall -- every test
+  // after the first refusal failed with the same message. So wait for the file, briefly.
+  // The pid file is the wrong signal: the broker unlinks it before it stops listening, so a
+  // new broker spawned in that gap probes the old endpoint, gets a health_ok, and refuses to
+  // replace a broker that is on its way out. Wait for the endpoint to stop answering -- that
+  // is the condition assertNoLiveBroker actually tests.
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    let state: string;
+    try {
+      state = await probeBrokerEndpoint(getBrokerConnectTarget());
+    } catch {
+      state = "absent";
+    }
+    if (state === "absent") return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 async function waitForBrokerReady(broker: ChildProcess): Promise<void> {
@@ -535,7 +598,7 @@ test("opt-in TCP broker requires endpoint state and evicts silent clients", { co
 async function setupClients() {
   setupEntries += 1;
   mark(`setupClients entry #${setupEntries}`);
-  mark("F1:spawning broker");
+  mark(`F1:spawning broker in ${getIntercomDirPath()}`);
   // A heartbeat next to the mark: if the 10 s deadline inside waitForBrokerReady never
   // fires but this ticks, the clock is fine and something is swallowing the deadline.
   if (process.env.IA_MARKS) {

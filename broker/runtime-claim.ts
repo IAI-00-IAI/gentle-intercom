@@ -25,5 +25,5 @@ export async function assertNoLiveBroker(
   // belong to another pid namespace, so only the endpoint decides.
   // One that holds the endpoint without answering is treated as a wedged broker and left alone.
   if (await probeBrokerEndpoint(target) === "absent") return;
-  throw new Error(`Refusing to replace live intercom broker process ${pid}`);
+  throw new Error(`Refusing to replace live intercom broker process ${pid} (claim read from ${pidPath})`);
 }
