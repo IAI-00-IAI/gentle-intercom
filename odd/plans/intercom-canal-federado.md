@@ -481,3 +481,45 @@ index.ts         la rama de `reply` que hoy habla con el broker: cuando el desti
 ```
 
 **Y lo que NO se toca, dicho por adelantado: `resolveSessionTarget`, la resolución local de `:1252-1256`, las seis ramas del wake y `E_TARGET_BUSY`.**
+
+## 9. Primera medición de mañana, y la lección que costó tres horas
+
+### 9.1 El `ls` que separa dos desenlaces
+
+**Los 53 tests que siguen fallando dicen `Broker exited before startup (code=1)`, y debajo:**
+```
+Refusing to replace live intercom broker process 1660675
+    at assertNoLiveBroker (broker/runtime-claim.ts:28)
+```
+
+**El pid es de un broker de test, no el de producción.** **Y hay una sospecha sobre el arreglo de esta noche que hay que resolver antes de tocar nada más:**
+
+**`waitForExit` devuelve en cuanto `exitCode` está puesto.** **Puede ser antes de que el proceso suelte su `broker.pid`.**
+```
+si el fichero sobrevive al proceso   -> el guardia lee un pid muerto y el test miente
+si el pid se recicla                 -> el guardia tiene razón y el fixture es el que miente
+```
+
+**Dos desenlaces, dos arreglos distintos, y un `ls` los separa:** **mirar si `broker.pid` existe en el directorio temporal después de un test, y con qué pid.** **Eso va primero, antes de F3 y antes de tocar los 53.**
+
+**Un cuelgue cambiado por una carrera es peor que un cuelgue: el cuelgue se ve, la carrera se lee como «el guardia se equivoca».**
+
+### 9.2 La retirada con el instrumento equivocado
+
+> **El instrumento equivocado no solo da una respuesta mala: cierra la investigación.**
+
+**Y una retirada hecha con el instrumento equivocado es peor que una hipótesis sin medir, porque tiene forma de rigor y nadie vuelve a mirar.**
+
+**Pasó esta noche:** «el arnés aísla al hijo y no al proceso» era **verdad**; la retiré porque los dos procesos tenían el mismo `HOME` — y `HOME` no era la variable que decide. **`PI_CODING_AGENT_DIR` la sobrescribe, y estaba heredada del shell.** **Tres horas.**
+
+### 9.3 Tres renombrados, una sola clase
+
+```
+directorio   intercom -> gentle-intercom    tests leyendo el viejo
+protocolo    health_ok sin capabilities     test con la forma vieja
+comandos     intercom -> gi-intercom        tests pidiendo el nombre viejo
+```
+
+**Las tres son el mismo defecto: un renombrado que no auditó a sus consumidores, y que no rompe al compilar porque el consumidor es una cadena de texto.**
+
+**El arreglo de raíz, pendiente con nombre:** **una sola constante `COMMANDS` como única fuente para registrar y para pedir.** **Con eso el cuarto renombrado es una edición y el consumidor no puede quedarse atrás.**
