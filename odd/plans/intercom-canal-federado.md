@@ -523,3 +523,34 @@ comandos     intercom -> gi-intercom        tests pidiendo el nombre viejo
 **Las tres son el mismo defecto: un renombrado que no auditó a sus consumidores, y que no rompe al compilar porque el consumidor es una cadena de texto.**
 
 **El arreglo de raíz, pendiente con nombre:** **una sola constante `COMMANDS` como única fuente para registrar y para pedir.** **Con eso el cuarto renombrado es una edición y el consumidor no puede quedarse atrás.**
+
+## 10. Handoff: lo que falta, y lo que no se toca
+
+### Estado al cerrar la noche
+
+```
+antes    165 tests ·  18 pass ·  1 fail · 146 cancelled · 36m 34s · AssertionError 0
+después  166 tests · 106 pass · 60 fail ·   0 cancelled ·    59s
+```
+**De los 60: ~53 el guardia del broker vivo, 1 aserción conocida, resto sin abrir.**
+
+### F3, cuatro pasos, con su fichero
+
+```
+1  index.ts          pi.on("input") -> handleFederatedInput, guarda claimsFederated(text)
+2  reply-tracker.ts  registrar entrante federado con ruta de vuelta (peer + sesión) y
+                     resolver por id. ES EL PASO QUE PIENSA: un `from` que no es una
+                     sesión local necesita representación.
+3  index.ts          `reply`: si el destino es federado, sale por sendFederated
+4  test              observar el mensaje inyectado y verlo registrado con su id
+```
+
+**No se toca:** `resolveSessionTarget`, la resolución local `:1252-1256`, las seis ramas del wake, `E_TARGET_BUSY`.
+
+### Prohibición
+
+**Nadie toca `assertNoLiveBroker` (`broker/runtime-claim.ts:28`) para que los 53 pasen.** **Evitó que un test pisara el broker del dueño.** **Si un test necesita dos brokers, los necesita en dos directorios.**
+
+### Cómo se da el número
+
+**F3 se mide sobre una suite con 60 rojos ajenos: se dice entero, no recortado.** **Y de F3, el número de tests nuevos, no el total.**
