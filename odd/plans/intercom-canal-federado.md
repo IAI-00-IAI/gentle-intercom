@@ -343,3 +343,49 @@ no contestó           el plazo se agotó y el peer seguía vivo             -> 
 ### Condición de viabilidad, en una línea
 
 **Si el companion no puede conservar un `reply_to` de extremo a extremo, F3 no existe y hay que decirlo antes de intentarla.** **Lo demás del plan (F1, F2, F4) no depende de eso, y por eso están entregadas y cerradas.**
+
+### A5 · Corrección documentada, y las tres condiciones de (ii)
+
+**Un addendum que borra el error enseña la mitad que uno que lo conserva con su corrección.**
+
+**Lo que un resumen afirmó, sin medir:** que el companion descarta `reply_to` porque su `struct Prompt { text: String }` no lo admite.
+
+**Lo que el `grep` acotado midió, con su código de salida:**
+```
+grep -rn "struct Prompt" --include=*.rs      ->  solo main.rs:3920  struct PromptBody
+main.rs:3922                                ->  #[serde(default, rename = "replyTo")] reply_to
+main.rs:1946                                ->  command["replyTo"] = json!(reply_to);
+grep -rn "replyTo" en Pi, dist              ->  exit=1, 0 líneas
+grep -rn "replyTo" en companion src/ + ui/src ->  exit=1, 0 líneas
+```
+
+**`exit=1` es «busqué y no hay», no «no terminé».** Un primer intento sobre todo el árbol volvió vacío porque lo mató un timeout: **un cero que significaba «no miré», impreso igual que «no está».**
+
+**Por qué la extensión no puede leer el comando:** **nunca lo recibe.** El comando lo escribe el servidor del companion y lo manda a la sesión; **la extensión ve los mensajes que Pi le entrega, y ese comando no pasa por ella.** Leer «`replyTo` del comando» no era una opción, y asumirlo fue un error de quien lo propuso.
+
+**Y aquí el segundo error, que era mío y no del companion:** **la lista de hooks de la extensión no tenía ninguno de entrada.** **Pero Pi sí lo tiene:**
+```
+on("input")   event.source = "interactive" (tecleado) | "rpc" (API) | "extension"
+```
+**El mensaje federado entra por RPC, así que `source` lo distingue sin heurísticas.** **La extensión puede observarlo; lo que no podía era leer un comando que no recibe.**
+
+### (ii) aprobada, con tres condiciones
+
+**El id viaja en el prefijo que el receptor ya escribe**, porque ahí no es falsificable: **el receptor lo copia del payload firmado que acaba de verificar.** Es más fuerte que un campo nuevo.
+
+```
+CONDICIÓN 1  lo lee la EXTENSIÓN, nunca el modelo
+             si el modelo tiene que copiar el id a mano, se corrompe, y el fallo aparece
+             como «respuesta a un ask cerrado» -- lo que el 11 vino a matar
+             prueba exigida: un test que observe el mensaje inyectado con el prefijo y
+             compruebe que el entrante queda registrado con su id
+
+CONDICIÓN 2  el prefijo sigue siendo atribución: el origen no se mueve, el id se AÑADE
+             todo lo que hoy parsea el prefijo tiene que seguir parseándolo;
+             los tests que asertan el texto del prefijo se actualizan, no se borran
+
+CONDICIÓN 3  un `replyTo` que no existe no puede ser silencio
+             nombra el id que buscó y los pendientes que sí hay
+```
+
+**Reparto:** **el prefijo lo escribe el companion (`main.rs:1936-1942`) y ahí hay que añadir el id — esa mitad no es de este repositorio.** **La otra mitad sí: suscribirse a `on("input")`, parsear el prefijo y registrar el entrante con su ruta de vuelta es de la extensión, y es F3.**
