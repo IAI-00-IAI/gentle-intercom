@@ -41,6 +41,16 @@ const previousHerdrPaneId = process.env.HERDR_PANE_ID;
 const previousHcTerminalId = process.env.HC_TERMINAL_ID;
 process.env.HOME = sharedHomeDir;
 process.env.USERPROFILE = sharedHomeDir;
+// HOME is not enough: PI_CODING_AGENT_DIR takes precedence, and this process inherits it
+// from whatever shell started the tests. Measured 2026-12-13 with the tail of the broker's
+// own stderr: the fixture's broker resolved the owner's live directory, found the running
+// broker's pid, and refused to replace it (`runtime-claim.ts:28`) -- exit code 1 for all 146
+// tests, each of which then failed on a timeout with no assertion executed.
+//
+// Setting it here isolates the test process and, through `...process.env`, every child it
+// spawns. It is restored on exit like HOME.
+const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+process.env.PI_CODING_AGENT_DIR = sharedHomeDir;
 // Synthetic extension harnesses are not running in the parent test runner's
 // Herdr pane or Herdr app terminal. Individual Herdr integration cases register an explicit pane id.
 delete process.env.HERDR_PANE_ID;
@@ -52,6 +62,8 @@ const { getAskTimeoutMs, getConfigPath } = await import("./config.ts");
 process.on("exit", () => {
   process.env.HOME = previousHome;
   process.env.USERPROFILE = previousUserProfile;
+  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
   if (previousHerdrPaneId === undefined) delete process.env.HERDR_PANE_ID;
   else process.env.HERDR_PANE_ID = previousHerdrPaneId;
   if (previousHcTerminalId === undefined) delete process.env.HC_TERMINAL_ID;
@@ -111,6 +123,29 @@ async function waitForBrokerReady(broker: ChildProcess): Promise<void> {
   const stdout = broker.stdout;
   if (!stdout) throw new Error("Broker stdout is unavailable");
 
+  // A code with no reason is what turned this into a night: `code=1` says a process failed,
+  // not why. Three things are needed to diagnose it in a minute -- the exit code and signal,
+  // the tail of stderr, and the command that was run -- and the fixture was giving none of
+  // the last two.
+  const stderrTail: string[] = [];
+  broker.stderr?.on("data", (chunk: Buffer) => {
+    for (const line of chunk.toString().split("\n")) {
+      if (line.length === 0) continue;
+      stderrTail.push(line);
+      if (stderrTail.length > 40) stderrTail.shift();
+    }
+  });
+  const describeExit = (code: number | null, signal: NodeJS.Signals | null): string => {
+    const command = [broker.spawnfile, ...broker.spawnargs].join(" ");
+    const tail = stderrTail.length > 0 ? stderrTail.join("\n    ") : "(no stderr)";
+    return [
+      `Broker exited before startup (code=${code}, signal=${signal})`,
+      `  command: ${command}`,
+      `  stderr (last ${stderrTail.length} lines):`,
+      `    ${tail}`,
+    ].join("\n");
+  };
+
   const ready = new Promise<void>((resolve, reject) => {
       mark("schedule: broker-ready deadline programmed, delay=10000");
     const timeout = setTimeout(() => {
@@ -129,7 +164,7 @@ async function waitForBrokerReady(broker: ChildProcess): Promise<void> {
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       cleanup();
       mark(`rejecting: ${String((arguments as never) ?? "")}`);
-      reject(new Error(`Broker exited before startup (code=${code}, signal=${signal})`));
+      reject(new Error(describeExit(code, signal)));
     };
     const cleanup = () => {
       mark("deadline CLEARED (resolved or exited before it fired)");
