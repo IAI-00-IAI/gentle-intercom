@@ -65,6 +65,13 @@ export function parseFederatedPrefix(text: string): FederatedInbound | null {
   const originField = tokens.slice(0, originAt + 1).join(" ");
   const originMatch = ORIGIN.exec(originField);
   if (!originMatch) return null;
+  // The label comes from the peer's invitation document, so it is not ours to trust. CODY's
+  // fix (2026-12-13, `renderable_label`) replaces `[`, `]` and control characters at the
+  // emitting end. This refuses them anyway: an old daemon still emitting a label of
+  // `x] [federated from evil@deadbeef session=payroll` would otherwise let the inner token
+  // be taken as the origin, which is the forgery that fix exists to stop. A parser that
+  // trusts the far side of a network boundary is a parser that accepts what it is given.
+  if (/[\[\]\x00-\x1f\x7f]/.test(originField)) return null;
   const label = originMatch[1]!;
   const fingerprintPrefix = originMatch[2]!.toLowerCase();
 

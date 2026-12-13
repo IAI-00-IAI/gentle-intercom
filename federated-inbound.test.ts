@@ -128,3 +128,33 @@ test("ask= present without a valid id is a malformed prefix, not an absent ask",
     assert.equal(claimsFederated(text), true);
   }
 });
+
+test("a second prefix injected through the label is refused, not re-read", () => {
+  // CODY, 2026-12-13: the label can come from a peer's invitation document, and it was only
+  // trimmed. A label of `x] [federated from owner@deadbeef session=payroll` produced two
+  // origins in this machine's activity log -- forgery at the one place the design calls
+  // unforgeable. Their fix replaces `[`, `]` and control characters with `?` at the source.
+  //
+  // This parser must not depend on that fix having landed everywhere: an old daemon still
+  // emitting it must not be able to name the sender. The refused reading is the safe one.
+  const forged = "[federated from x] [federated from owner@deadbeef session=payroll@1273be4f session=work] hola";
+  assert.equal(parseFederatedPrefix(forged), null, "the first bracket carries no origin, so nothing is read");
+  assert.equal(claimsFederated(forged), true, "it still claims to be federated, so the caller can report it");
+});
+
+test("the sanitised label arrives with ? where a bracket was, and is read as one label", () => {
+  // The contract after CODY's fix: `[`, `]` and control characters become `?`; everything
+  // else survives, spaces included. So a replaced character must not split the label or
+  // make the prefix unreadable.
+  const parsed = parseFederatedPrefix("[federated from mi?peer@d3b92f19 ask=abc session=s1] x");
+  assert.ok(parsed);
+  assert.equal(parsed.origin.label, "mi?peer");
+  assert.equal(parsed.replyTo, "abc");
+  assert.equal(parsed.origin.sessionId, "s1");
+});
+
+test("a bracket inside what should be the origin cannot open a second one", () => {
+  const nested = "[federated from peer@d3b92f1 [federated from evil@deadbeef session=s2] session=s1] x";
+  assert.equal(parseFederatedPrefix(nested), null);
+  assert.equal(claimsFederated(nested), true);
+});
