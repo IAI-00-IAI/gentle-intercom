@@ -576,3 +576,110 @@ test("regression: name@machine still goes to SSH, not to the federation", async 
   assert.equal(federatedCalls, 0);
   assert.equal(client.sends.length, 0);
 });
+
+// ---------------------------------------------------------------------------
+// Federated roster (plan F2)
+//
+// Three states, kept apart on purpose: a peer that did not answer is not a peer without
+// sessions, and a daemon that cannot answer is not a machine that knows nobody.
+// ---------------------------------------------------------------------------
+
+test("the roster lists a peer's sessions under its own name, never flattened", async () => {
+  const client = new FakeClient({ sessions: [sessionFixture({ name: "worker" })] });
+  const out = new MemorySink();
+  const code = await runCli(["list"], {
+    client,
+    out,
+    err: new MemorySink(),
+    listFederatedPeers: async () => [
+      {
+        fingerprint: FED_FINGERPRINT,
+        label: "ricardoHP",
+        level: "write",
+        fetch: "answered",
+        sessions: [
+          { id: FED_SESSION, alias: "NEW", level: "write" },
+          { id: "01a2ffff-0000-4000-8000-000000000002", level: "read" },
+        ],
+      },
+    ],
+  });
+  assert.equal(code, 0);
+  const text = out.text();
+  assert.match(text, /^worker\t01234567/m, "the local roster is unchanged");
+  assert.match(text, /ricardoHP@fed:d3b92f19\twrite\t2 sessions/);
+  // The machine is in the name: a bare alias resolves to the wrong one across machines.
+  assert.match(text, /\n  NEW@fed:d3b92f19\twrite\n/);
+  assert.match(text, /\n  01a2ffff@fed:d3b92f19\tread\n/);
+});
+
+test("a peer that did not answer says not measured, with its reason", async () => {
+  const client = new FakeClient({ sessions: [] });
+  const out = new MemorySink();
+  const code = await runCli(["list"], {
+    client,
+    out,
+    err: new MemorySink(),
+    listFederatedPeers: async () => [
+      { fingerprint: FED_FINGERPRINT, label: "ricardoHP", level: "write", fetch: "unreachable", reason: "connect ECONNREFUSED", sessions: null },
+    ],
+  });
+  assert.equal(code, 0);
+  assert.match(out.text(), /ricardoHP@fed:d3b92f19\twrite\tnot measured\tconnect ECONNREFUSED/);
+  // An empty list here would read as "the peer has no sessions", which it never said.
+  assert.doesNotMatch(out.text(), /0 sessions/);
+});
+
+test("a peer that answered with no sessions says zero, not not-measured", async () => {
+  const client = new FakeClient({ sessions: [] });
+  const out = new MemorySink();
+  const code = await runCli(["list"], {
+    client,
+    out,
+    err: new MemorySink(),
+    listFederatedPeers: async () => [
+      { fingerprint: FED_FINGERPRINT, label: "ricardoHP", level: "write", fetch: "answered", sessions: [] },
+    ],
+  });
+  assert.equal(code, 0);
+  assert.match(out.text(), /ricardoHP@fed:d3b92f19\twrite\t0 sessions/);
+  assert.doesNotMatch(out.text(), /not measured/);
+});
+
+test("a daemon that cannot answer is unavailable, not a machine with no peers", async () => {
+  const client = new FakeClient({ sessions: [] });
+  const out = new MemorySink();
+  const code = await runCli(["list"], {
+    client,
+    out,
+    err: new MemorySink(),
+    listFederatedPeers: async () => {
+      throw new Error("the local daemon answered 503 for the peer list");
+    },
+  });
+  assert.equal(code, 0, "a roster the daemon cannot serve does not fail the local roster");
+  assert.match(out.text(), /federated\tunavailable\tthe local daemon answered 503/);
+  assert.doesNotMatch(out.text(), /not listed/);
+});
+
+test("no peer configured is the not-listed state, and it is said", async () => {
+  const client = new FakeClient({ sessions: [] });
+  const out = new MemorySink();
+  const code = await runCli(["list"], {
+    client,
+    out,
+    err: new MemorySink(),
+    listFederatedPeers: async () => [],
+  });
+  assert.equal(code, 0);
+  assert.match(out.text(), /federated\tnot listed\tno peer is configured on this machine/);
+});
+
+test("regression: without a peer source the local roster prints what it always did", async () => {
+  const client = new FakeClient({ sessions: [sessionFixture({ name: "worker" })] });
+  const out = new MemorySink();
+  const code = await runCli(["list"], { client, out, err: new MemorySink() });
+  assert.equal(code, 0);
+  assert.match(out.text(), /^worker\t01234567\ttest-model\t\?\t\/repo\n$/);
+  assert.doesNotMatch(out.text(), /federated/);
+});

@@ -37,7 +37,9 @@ import {
   createCompanionDeps,
   parseFederatedTarget,
   sendFederated,
+  type FederatedPeerRow,
   type FederatedSendResult,
+  type FederatedSession,
   type FederatedTarget,
 } from "./federated-transport.ts";
 import type { CrossMachineProvenance, Message, SessionInfo, SessionRegistration } from "./types.ts";
@@ -180,6 +182,12 @@ export interface CliDeps {
    * the protocol, and a test that needs a live peer tests nothing reliably.
    */
   federatedSend?: (target: FederatedTarget, text: string) => Promise<FederatedSendResult>;
+  /**
+   * The peer rows of the local daemon. Injected for the same reason as the two above: a
+   * test needs to see the three states without a peer, and a roster that can only be
+   * tested against a live peer is a roster tested sometimes.
+   */
+  listFederatedPeers?: () => Promise<readonly FederatedPeerRow[]>;
   machineName?: string;
 }
 
@@ -204,6 +212,73 @@ function sessionRow(session: SessionInfo): { name: string; id: string; model: st
     status: session.status ?? "?",
     cwd: session.cwd,
   };
+}
+
+/**
+ * The peer roster, with its three states kept apart.
+ *
+ * `unavailable` is not `listed` with no peers: a daemon that cannot answer has told us
+ * nothing about which peers exist, and an empty list reads as "this machine knows nobody".
+ * A peer that did not answer is not a peer without sessions, for the same reason.
+ */
+type FederatedRoster =
+  | { state: "unavailable"; reason: string }
+  | { state: "listed"; peers: readonly FederatedPeerRow[] };
+
+type PeerRosterState =
+  | { state: "answered"; sessions: readonly FederatedSession[] }
+  | { state: "not-measured"; reason: string };
+
+async function readFederatedRoster(
+  list: () => Promise<readonly FederatedPeerRow[]>,
+): Promise<FederatedRoster> {
+  try {
+    return { state: "listed", peers: await list() };
+  } catch (error) {
+    return { state: "unavailable", reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function peerRosterState(peer: FederatedPeerRow): PeerRosterState {
+  // `sessions: null` is the peer saying it learned nothing -- not measured, not empty.
+  // `[]` is the peer saying it has none, which is a measurement and prints as one.
+  if (peer.sessions == null) {
+    return { state: "not-measured", reason: peer.reason ?? peer.fetch ?? "the peer did not answer" };
+  }
+  return { state: "answered", sessions: peer.sessions };
+}
+
+function shortFingerprint(fingerprint: string): string {
+  return fingerprint.slice(0, 8);
+}
+
+function formatFederatedRoster(roster: FederatedRoster): string[] {
+  if (roster.state === "unavailable") {
+    return [`federated\tunavailable\t${roster.reason}`];
+  }
+  if (roster.peers.length === 0) {
+    return ["federated\tnot listed\tno peer is configured on this machine"];
+  }
+  const lines: string[] = [];
+  for (const peer of roster.peers) {
+    const machine = shortFingerprint(peer.fingerprint);
+    const name = `${peer.label ?? "peer"}@fed:${machine}`;
+    // Absence of a level is the minimum, never the maximum: an unlisted level reads.
+    const level = peer.level ?? "read";
+    const state = peerRosterState(peer);
+    if (state.state === "not-measured") {
+      lines.push(`${name}\t${level}\tnot measured\t${state.reason}`);
+      continue;
+    }
+    const count = state.sessions.length;
+    lines.push(`${name}\t${level}\t${count} session${count === 1 ? "" : "s"}`);
+    for (const session of state.sessions) {
+      // Never a bare alias: across machines a name alone resolves to the wrong one.
+      const label = session.alias ?? session.id.slice(0, 8);
+      lines.push(`  ${label}@fed:${machine}\t${session.level}`);
+    }
+  }
+  return lines;
 }
 
 export async function runCli(argv: readonly string[], deps: CliDeps): Promise<number> {
@@ -277,12 +352,16 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
   try {
     if (opts.command === "list") {
       const sessions = await deps.client.listSessions();
+      const federated = deps.listFederatedPeers ? await readFederatedRoster(deps.listFederatedPeers) : null;
       if (opts.json) {
-        out.write(`${JSON.stringify({ ok: true, sessions: sessions.map(sessionRow) }, null, 2)}\n`);
+        out.write(`${JSON.stringify({ ok: true, sessions: sessions.map(sessionRow), ...(federated ? { federated } : {}) }, null, 2)}\n`);
       } else {
         for (const session of sessions) {
           const row = sessionRow(session);
           out.write(`${row.name}\t${row.id.slice(0, 8)}\t${row.model}\t${row.status}\t${row.cwd}\n`);
+        }
+        if (federated) {
+          for (const line of formatFederatedRoster(federated)) out.write(`${line}\n`);
         }
       }
       return 0;
@@ -435,6 +514,7 @@ export async function runMain(argv: readonly string[] = process.argv.slice(2)): 
     // itself and the daemon asks the peer. Same deps as the extension builds, so the CLI
     // and the tool cannot disagree about how a federated send is addressed.
     federatedSend: (target, text) => sendFederated(target, text, createCompanionDeps(companionAdminUrl())),
+    listFederatedPeers: () => createCompanionDeps(companionAdminUrl()).listPeers(),
   });
 }
 
