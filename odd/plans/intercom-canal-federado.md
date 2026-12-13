@@ -389,3 +389,29 @@ CONDICIÓN 3  un `replyTo` que no existe no puede ser silencio
 ```
 
 **Reparto:** **el prefijo lo escribe el companion (`main.rs:1936-1942`) y ahí hay que añadir el id — esa mitad no es de este repositorio.** **La otra mitad sí: suscribirse a `on("input")`, parsear el prefijo y registrar el entrante con su ruta de vuelta es de la extensión, y es F3.**
+
+### A6 · `ask=` no dice dirección, y el transporte no era el sospechoso
+
+**Contrato final en `main` del companion (`96ca8d74`):**
+```
+[federated from ricardoPC@6f6285b6 ask=abc123 session=01a25da3-…] texto
+```
+**`ask=` va antes de `session=` porque `session=` es el campo cuyo valor corre hasta el corchete**: un lector que capture `session=([^\]]+)` devolvería `work ask=abc123` y buscaría una sesión que no existe. **Delante, el cambio es aditivo para cualquier lector que ya exista.**
+
+**Pero el lector no se ancla a la posición.** El companion se reserva moverlo, y **un lector anclado al hueco se rompería en silencio**: leería `session=work ask=abc` como un id. **Se captura por token.**
+
+**Y el tercer punto, que es el que más cambia el diseño:**
+
+> **`ask=` dice «este mensaje pertenece a la pregunta X», no «esta es la respuesta a X».**
+
+**El prefijo lo escribe el daemon que recibe, y ese daemon no sabe si el mensaje abre o contesta: solo sabe a qué pregunta se refiere.** **Así que la dirección no se lee del campo. Sale de si esa pregunta está pendiente en el `ReplyTracker`:**
+
+```
+la pregunta está pendiente  ->  esto la completa
+no está pendiente           ->  es un mensaje nuevo que cita una pregunta cerrada,
+                                y merece su propia respuesta, no un silencio
+```
+
+**Y el segundo caso es el que se olvida:** una respuesta a un `ask` ya expirado no es «nada», es **una cita a un hilo cerrado**, y callarlo es el mismo defecto que `E_TARGET_BUSY` vino a matar desde el otro lado.
+
+**Y una corrección de sospechosos para el e2e:** el canal local **no** pasa por Herdr y **no** está roto — es un socket unix (`broker.sock` existe, `broker.pid` con proceso vivo), y `Herdr location unavailable: pane_missing` es cosmético. **El aviso `49999` no aplica: no es el transporte.** **Si el e2e falla, quedan dos sospechosos y no tres: la correlación o la ruta de vuelta.** **Un fallo va a decir algo sobre F3 en vez de sobre el entorno.**
