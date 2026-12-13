@@ -26,52 +26,78 @@ export interface FederatedOrigin {
 export interface FederatedInbound {
   origin: FederatedOrigin;
   /**
-   * The correlation id, when the receiving daemon carried one. Absent stays absent: a
-   * value invented here would join an answer to somebody else's question.
+   * The question this message refers to, when the receiving daemon carried one.
+   *
+   * **Not a direction.** The daemon that writes the prefix does not know whether the message
+   * opens a question or answers one -- it only knows which question the text is about (CODY,
+   * 2026-12-13). So this field must never be read as "this is the answer": the direction comes
+   * from elsewhere, and the only honest source is whether that question is still pending here.
+   * A reference to a question that is no longer pending is a message citing a closed thread,
+   * and it needs its own answer rather than silence.
+   *
+   * Absent stays absent: a value invented here would join an answer to somebody else's question.
    */
   replyTo?: string;
   /** What the agent should read: the text without the prefix. */
   body: string;
 }
 
-// The bracket is read whole and then taken apart field by field. One regex over the whole
-// prefix was tried and rejected by its own test: `ask=abc]def` matched the `]` as the end of
-// the bracket, kept `ask=abc` and pushed `def]` into the body -- a truncated id and a body
-// that had grown. A field-by-field read cannot do that, because a field is either the whole
-// token or not a field at all.
+// The bracket is read whole and then taken apart token by token. Position-independent on
+// purpose: the companion's contract (CODY, 2026-12-13) puts `ask=` before `session=` today
+// and reserves the right to move it. A parser anchored to the slot would break on the move,
+// and would break quietly -- it would read `session=work ask=abc` as one id.
 const BRACKET = /^\[federated from ([^\]]*)\]\s?/;
 const ASK_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const ORIGIN = /^(.+)@([0-9a-fA-F]{8})$/;
 
 export function parseFederatedPrefix(text: string): FederatedInbound | null {
   const match = BRACKET.exec(text);
   if (!match) return null;
 
-  const fields = match[1]!.split(" ").filter((field) => field.length > 0);
-  if (fields.length < 2 || fields.length > 3) return null;
+  const tokens = match[1]!.split(" ").filter((token) => token.length > 0);
 
-  const [originField, sessionField, askField] = fields;
-  const at = originField!.lastIndexOf("@");
-  if (at <= 0) return null;
-  const label = originField!.slice(0, at);
-  const fingerprintPrefix = originField!.slice(at + 1);
-  if (!/^[0-9a-fA-F]{8}$/.test(fingerprintPrefix)) return null;
+  // The label is the owner's name for the peer and is not validated against spaces, so the
+  // origin can span more than one token. Everything up to and including the token that ends
+  // in `@<8 hex>` is the origin; the rest must be fields. Taking the first such token keeps
+  // `mi peer@d3b92f19` readable instead of dropping it as malformed.
+  const originAt = tokens.findIndex((token) => ORIGIN.test(token));
+  if (originAt < 0) return null;
+  const originField = tokens.slice(0, originAt + 1).join(" ");
+  const originMatch = ORIGIN.exec(originField);
+  if (!originMatch) return null;
+  const label = originMatch[1]!;
+  const fingerprintPrefix = originMatch[2]!.toLowerCase();
 
-  if (!sessionField!.startsWith("session=")) return null;
-  const sessionId = sessionField!.slice("session=".length);
-  if (sessionId.length === 0) return null;
-
+  let sessionId: string | undefined;
   let replyTo: string | undefined;
-  if (askField !== undefined) {
-    if (!askField.startsWith("ask=")) return null;
-    const id = askField.slice("ask=".length);
-    // The emitting end fixes this alphabet; the assertion is here because the far side of a
-    // network boundary is not a place to trust. A value that breaks it is not trimmed.
-    if (!ASK_ID.test(id)) return null;
-    replyTo = id;
+  for (const field of tokens.slice(originAt + 1)) {
+    if (field.startsWith("session=")) {
+      // Exactly one, and its value carries no spaces: it is a token, so a value that would
+      // have had one arrives split and is refused here rather than joined back by guesswork.
+      if (sessionId !== undefined) return null;
+      const value = field.slice("session=".length);
+      if (value.length === 0) return null;
+      sessionId = value;
+      continue;
+    }
+    if (field.startsWith("ask=")) {
+      if (replyTo !== undefined) return null;
+      const id = field.slice("ask=".length);
+      // The emitting end fixes this alphabet. The assertion is here because the far side of a
+      // network boundary is not a place to trust. A value that breaks it is not trimmed.
+      if (!ASK_ID.test(id)) return null;
+      replyTo = id;
+      continue;
+    }
+    // An unknown field is not ignored: a prefix this parser does not fully understand is a
+    // prefix whose meaning it cannot vouch for.
+    return null;
   }
 
+  if (sessionId === undefined) return null;
+
   return {
-    origin: { label, fingerprintPrefix: fingerprintPrefix.toLowerCase(), sessionId },
+    origin: { label, fingerprintPrefix, sessionId },
     ...(replyTo ? { replyTo } : {}),
     body: text.slice(match[0].length),
   };

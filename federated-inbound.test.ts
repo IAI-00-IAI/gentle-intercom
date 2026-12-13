@@ -9,7 +9,10 @@ import { claimsFederated, parseFederatedPrefix } from "./federated-inbound.ts";
 // and a real message from PC to HP is the end-to-end one. Three tests, three claims.
 
 const TODAY = "[federated from ricardoHP@d3b92f19 session=01a25da3-49bd-70af-9fde-e28faa39e5cf] Prueba del canal";
-const WITH_ASK = "[federated from ricardoPC@6f6285b6 session=01a25da3-49bd-70af-9fde-e28faa39e5cf ask=abc123] Prueba del canal";
+// The contract in main: `ask=` comes BEFORE `session=`, because `session=` is the field
+// whose value runs to the bracket -- a reader capturing `session=([^\]]+)` would otherwise
+// take `work ask=abc123` as the id and look for a session that does not exist.
+const WITH_ASK = "[federated from ricardoPC@6f6285b6 ask=abc123 session=01a25da3-49bd-70af-9fde-e28faa39e5cf] Prueba del canal";
 
 test("parses the prefix the daemon writes today", () => {
   const parsed = parseFederatedPrefix(TODAY);
@@ -86,4 +89,42 @@ test("a truncated prefix claims to be federated but does not parse", () => {
   const truncated = "[federated from ricardoHP@d3b92 session=abc";
   assert.equal(parseFederatedPrefix(truncated), null);
   assert.equal(claimsFederated(truncated), true);
+});
+
+test("the parser does not depend on where ask= sits", () => {
+  const before = "[federated from peer@d3b92f19 ask=abc123 session=s1] x";
+  const after = "[federated from peer@d3b92f19 session=s1 ask=abc123] x";
+  for (const text of [before, after]) {
+    const parsed = parseFederatedPrefix(text);
+    assert.ok(parsed, `must read ask= wherever the companion puts it: ${text}`);
+    assert.equal(parsed.replyTo, "abc123");
+    assert.equal(parsed.origin.sessionId, "s1");
+    assert.equal(parsed.body, "x");
+  }
+});
+
+test("a peer label with a space stays one label, because it is the owner's name", () => {
+  // CODY: the label is not validated against spaces, so the parser must not break on one.
+  const parsed = parseFederatedPrefix("[federated from mi peer@d3b92f19 ask=abc session=s1] x");
+  assert.ok(parsed);
+  assert.equal(parsed.origin.label, "mi peer");
+  assert.equal(parsed.origin.fingerprintPrefix, "d3b92f19");
+  assert.equal(parsed.replyTo, "abc");
+  assert.equal(parsed.origin.sessionId, "s1");
+});
+
+test("ask= present without a valid id is a malformed prefix, not an absent ask", () => {
+  // "No field" and "a field I cannot read" must not arrive as the same thing: the first is a
+  // message that expects no answer, the second is a broken one.
+  for (const text of [
+    "[federated from peer@d3b92f19 ask= session=s1] x",
+    "[federated from peer@d3b92f19 ask=a b session=s1] x",
+    "[federated from peer@d3b92f19 ask=abc session=s1 ask=def] x",
+    "[federated from peer@d3b92f19 session=s1 session=s2] x",
+    "[federated from peer@d3b92f19 ask=abc unknown=1 session=s1] x",
+    "[federated from peer@d3b92f19 ask=abc] x",
+  ]) {
+    assert.equal(parseFederatedPrefix(text), null, `must refuse: ${text}`);
+    assert.equal(claimsFederated(text), true);
+  }
 });
