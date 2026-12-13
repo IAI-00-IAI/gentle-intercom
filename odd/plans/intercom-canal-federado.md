@@ -415,3 +415,38 @@ no está pendiente           ->  es un mensaje nuevo que cita una pregunta cerra
 **Y el segundo caso es el que se olvida:** una respuesta a un `ask` ya expirado no es «nada», es **una cita a un hilo cerrado**, y callarlo es el mismo defecto que `E_TARGET_BUSY` vino a matar desde el otro lado.
 
 **Y una corrección de sospechosos para el e2e:** el canal local **no** pasa por Herdr y **no** está roto — es un socket unix (`broker.sock` existe, `broker.pid` con proceso vivo), y `Herdr location unavailable: pane_missing` es cosmético. **El aviso `49999` no aplica: no es el transporte.** **Si el e2e falla, quedan dos sospechosos y no tres: la correlación o la ruta de vuelta.** **Un fallo va a decir algo sobre F3 en vez de sobre el entorno.**
+
+### A7 · Un `ask` federado en vuelo NO sobrevive un reinicio, y hay que decirlo antes del despliegue
+
+**Medido, no supuesto:**
+
+```
+extensión   reply-tracker.ts:50   pendingAsks = new Map(...)      memoria
+broker      askEdges = Map                                        memoria
+broker      pending-asks/*.json   broker.ts:1468 prunePendingAskRecords
+                                  solo se LEEN PARA BORRAR: caducados y mal formados.
+                                  Nunca se recargan al arrancar.
+```
+
+**Así que las dos mitades pierden la espera:**
+
+```
+reinicio del broker     askEdges desaparecen; los ficheros de pending-asks
+                        que quedan en disco se podan, no se restauran
+recarga de la extensión el ReplyTracker vuelve vacío
+```
+
+**Consecuencia, y es la que hay que decir en voz alta antes de reiniciar:** **un `ask` federado en vuelo se pierde.** **No se corrompe y no queda a medias: se pierde.** **Y la respuesta —si llega— entra por el camino que A6 ya define para una pregunta que ya no está pendiente: se trata como mensaje nuevo que cita un hilo cerrado, no como respuesta.** **Eso es degradación limpia, y aun así el emisor se queda esperando.**
+
+**Por eso la espera del emisor tiene que tener plazo propio (A4) y no depender de que el receptor conteste:** **si el plazo no existe, el reinicio de la otra máquina deja al emisor colgado sin saberlo.**
+
+**Condiciones para la ventana de despliegue, que son de INFRA y no de este plan:**
+```
+1  no dejar ningún ask federado en vuelo durante el reinicio
+2  reiniciar el companion y el broker juntos, no uno y luego el otro:
+   entre los dos hay una ventana en la que el prefijo lleva ask= y nadie lo lee,
+   o lo lee una extensión que ya no tiene la espera
+3  el broker y la extensión tienen que quedar en el MISMO commit:
+   health_ok con capabilities es exactamente donde se dan de bruces una extensión
+   vieja y un broker nuevo
+```
