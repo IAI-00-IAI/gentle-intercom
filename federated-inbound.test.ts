@@ -1,0 +1,89 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { claimsFederated, parseFederatedPrefix } from "./federated-inbound.ts";
+
+// The format under test is the one documented in odd/plans/intercom-canal-federado.md and
+// requested from the companion side. These tests prove the parser agrees with that document.
+// They do not prove the companion emits it: that is a contract test on the other repository,
+// and a real message from PC to HP is the end-to-end one. Three tests, three claims.
+
+const TODAY = "[federated from ricardoHP@d3b92f19 session=01a25da3-49bd-70af-9fde-e28faa39e5cf] Prueba del canal";
+const WITH_ASK = "[federated from ricardoPC@6f6285b6 session=01a25da3-49bd-70af-9fde-e28faa39e5cf ask=abc123] Prueba del canal";
+
+test("parses the prefix the daemon writes today", () => {
+  const parsed = parseFederatedPrefix(TODAY);
+  assert.ok(parsed);
+  assert.deepEqual(parsed.origin, {
+    label: "ricardoHP",
+    fingerprintPrefix: "d3b92f19",
+    sessionId: "01a25da3-49bd-70af-9fde-e28faa39e5cf",
+  });
+  // Absent stays absent. A correlation invented here would join an answer to somebody
+  // else's question, and nothing downstream could tell.
+  assert.equal(parsed.replyTo, undefined);
+  assert.ok(!("replyTo" in parsed));
+  assert.equal(parsed.body, "Prueba del canal");
+});
+
+test("parses the prefix with a correlation id, and keeps the body intact", () => {
+  const parsed = parseFederatedPrefix(WITH_ASK);
+  assert.ok(parsed);
+  assert.equal(parsed.replyTo, "abc123");
+  assert.equal(parsed.origin.label, "ricardoPC");
+  assert.equal(parsed.origin.fingerprintPrefix, "6f6285b6");
+  assert.equal(parsed.body, "Prueba del canal");
+});
+
+test("a body with brackets and at-signs inside is not eaten by the prefix", () => {
+  const text = `${WITH_ASK} mira [esto] y responde a a@b.c`;
+  const parsed = parseFederatedPrefix(text);
+  assert.ok(parsed);
+  assert.equal(parsed.body, "Prueba del canal mira [esto] y responde a a@b.c", "only the bracket is removed");
+});
+
+test("the fingerprint is normalised, so the same peer is the same string", () => {
+  const upper = "[federated from peer@D3B92F19 session=s1] x";
+  const parsed = parseFederatedPrefix(upper);
+  assert.ok(parsed);
+  assert.equal(parsed.origin.fingerprintPrefix, "d3b92f19");
+});
+
+test("an id outside the agreed alphabet does not parse, and is not silently trimmed", () => {
+  // The alphabet is [A-Za-z0-9_-]{1,64} at the emitting end. A value that breaks it must not
+  // be accepted here: the far side of a network boundary is not a place to trust.
+  for (const bad of ["abc 123", "abc@def", "a".repeat(65)]) {
+    const text = `[federated from peer@d3b92f19 session=s1 ask=${bad}] x`;
+    assert.equal(parseFederatedPrefix(text), null, `must not accept ask=${bad}`);
+    // It still claims to be federated, so the caller can report it instead of handing the
+    // raw prefix to the agent as ordinary text.
+    assert.equal(claimsFederated(text), true);
+  }
+});
+
+test("a closing bracket inside the id ends the bracket, and that is the format's limit", () => {
+  // Recorded rather than defended against. `]` inside the id is indistinguishable from the
+  // end of the bracket: there is no escaping in this format, so no parser can tell them
+  // apart. The guarantee is the emitter's alphabet, which the paragraph above asserts for
+  // every value it can reject. This test states what actually happens, so nobody reads the
+  // previous one as covering this case.
+  const parsed = parseFederatedPrefix("[federated from peer@d3b92f19 session=s1 ask=abc]def] x");
+  assert.ok(parsed, "the bracket ends at the first ]");
+  assert.equal(parsed.replyTo, "abc", "the id is what fit before the bracket closed");
+  assert.equal(parsed.body, "def] x", "and the rest is body, not a silently lost field");
+});
+
+test("ordinary input is not federated, and says so without an error", () => {
+  for (const text of ["hola", "[nota] algo", "", "[federated] x"]) {
+    assert.equal(parseFederatedPrefix(text), null);
+    assert.equal(claimsFederated(text), false);
+  }
+});
+
+test("a truncated prefix claims to be federated but does not parse", () => {
+  // The distinction that matters: "this is not federated" and "this is federated and broken"
+  // must not arrive at the agent as the same thing.
+  const truncated = "[federated from ricardoHP@d3b92 session=abc";
+  assert.equal(parseFederatedPrefix(truncated), null);
+  assert.equal(claimsFederated(truncated), true);
+});
