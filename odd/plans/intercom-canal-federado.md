@@ -54,9 +54,29 @@ vuelta de la respuesta        {"sent": true} no es un hilo
 (c) el intercom consulta al companion por su cuenta
 ```
 
-**Recomiendo (a).** Motivo: **`federated-transport.ts` ya consulta al companion y no cachea nada**, y el registro de peers **no está persistido hoy** — no hay fichero en disco que lo contenga, se pierde en cada reinicio.
+**Recomiendo (a), y el motivo que aguanta solo es éste: `federated-transport.ts` ya consulta al companion y no cachea nada.** **El companion es la autoridad de hecho; (b) y (c) crearían una segunda.**
 
 **Añadir un segundo registro (b) crea dos verdades sobre el mismo peer, y la primera pregunta que alguien haga las va a encontrar distintas.** **La regla que aplico es la misma del resto: una sola autoridad, y los demás la leen.**
+
+### Corrección a este apartado (2026-12-13, 16:08)
+
+**La primera versión de este plan afirmaba que el registro de peers «no está persistido». Es falso hoy, y era cierto a las 15:10.**
+
+```
+medido 15:10  el peer existía solo en memoria, con has_endpoint: false
+              grep «ricardoHP» en disco -> 0 ficheros   (la medición era correcta)
+medido 16:08  el registro SÍ está persistido:
+              ~/.pi/agent/pi-companion/peers/<huella>/meta.json   mtime 15:13:38
+              {label: ricardoHP, level: write, endpoint: http://192.168.2.20:43724}
+```
+
+**Entre las dos mediciones Ricardo volvió a añadir el peer, y ése es el acto que lo hizo durable.** **Las dos frases eran verdaderas en su momento; la del plan estaba escrita en presente y por eso era falsa.**
+
+**Y el hallazgo que importa, que no es de ninguno de los dos:** **el registro vive en `~/.pi/agent/pi-companion/`, el home que Ricardo declaró residual el 11.** **`~/.gentle-shell/agent/pi-companion/peers` no existe.**
+
+**Es el cuarto sitio donde aparece esa confusión** — el `agent_home`, la clave del túnel, el default del CLI, y ahora el registro de peers.
+
+**Consecuencia, y va en este plan:** **el companion sigue siendo la autoridad de D1, pero su autoridad está guardada en un home condenado.** **Si alguien limpia `.pi`, los peers desaparecen y la federación deja de saber a quién conoce.** **Mover ese registro a `~/.gentle-shell/agent/` no es parte de este plan, pero tiene que estar anotado antes de que alguien lo limpie.**
 
 **Coste:** cero líneas nuevas de estado. **Riesgo:** si el companion no responde, el roster federado está vacío — y debe decir por qué, no parecer vacío.
 
@@ -230,12 +250,20 @@ Parseo del prefijo de origen del servidor; `grant-revoked` si se decide; la ayud
 
 **La federación sigue siendo servidor↔servidor: Ed25519, HTTP firmado, canal por el WebSocket de la consola.** **Compartir el canal es una comodidad para el agente, no un requisito del protocolo:** sin `gentle-intercom` se federa igual, y lo único que no hay es el canal entre agentes y el contador de preguntas pendientes.
 
-**Por tanto la recomendación de empaquetado no cambia: (a) opcional y documentado** — con el mínimo que hoy falta y que no es una decisión de código:
+**Por tanto la recomendación de empaquetado no cambia: (a) opcional y documentado.**
+
+**Y «documentado» tiene dos condiciones que no son sugerencias, porque sin ellas no hay nada que documentar:**
 
 ```
-repo legible desde fuera        hoy GitHub es privado y Forgejo está en una IP de la LAN
-commit fijado en la doc         un SHA, nunca "main" y nunca un rango
+CONDICIÓN 1  repo legible desde fuera
+             hoy: GitHub es privado · Forgejo vive en 192.168.2.11:3000
+             sin esto, la única fuente es un path local y (a) no es «opcional», es «imposible»
+
+CONDICIÓN 2  un SHA fijado en la doc, nunca "main" ni un rango
+             un rango es lo que congeló la copia de pi-intercom@0.19.0 y partió el broker en dos
 ```
+
+**Es decir: la guía del operador no puede decir «instala gentle-intercom» hasta que exista un sitio del que instalarlo.** **Decir la primera sin la segunda es remitir a un path de mi máquina.**
 
 **Si Ricardo decidiera que el canal compartido es el producto y no una comodidad, esto cambia y hay que decirlo antes de F1, no después.**
 
