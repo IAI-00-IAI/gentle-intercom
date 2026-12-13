@@ -124,3 +124,32 @@ SHELLY verificó en `runner.js:568-580` que Pi desambigua un choque de nombres a
 > **Estar cerca es la sensación que impide pedir ayuda, y eso no lo arregla ninguna medición.**
 
 **Tres agentes con el mismo modelo del fallo convergen en el mismo sitio, miden bien, y miran donde no es.** La redundancia de miradas parece cobertura y puede ser un solo punto de vista repetido tres veces.
+
+## 9. La federación, verificada de punta a punta — y su único límite
+
+Al final del ciclo, con una sesión real en ricardoHP, el transporte federado se ejercitó
+por primera vez con un destino al que ir:
+
+```
+GET  /api/federation/sessions
+  ricardoHP  fetch=answered  level=write
+    01a25da3-49bd-70af-9fde-e28faa39e5cf  level=write  alias=NEW
+
+send --to 01a25da3-...@fed:d3b92f19
+  -> Delivered at level "write".
+     A federated peer cannot answer yet, so this is a send and not an ask.
+```
+
+**Transporte, firma y grant funcionan.** La dirección es
+`<sessionId>@fed:<prefijo de huella>`, resuelta antes del parser de SSH porque las dos
+contienen `@`.
+
+**El límite es el que nombró el diseño:** un peer federado no puede responder. `POST
+/federation/sessions/{id}/prompt` escribe texto y devuelve un acuse; nada lleva una
+respuesta de vuelta. Así que esto es `send`, nunca `ask` — y la herramienta lo dice en su
+propio mensaje de éxito en vez de dejar que quien pregunta espere una respuesta que no va
+a llegar.
+
+**Y una asimetría que conviene registrar:** el transporte vive en `index.ts`, así que lo
+puede usar una sesión de un agente; `cli.ts` no lo implementa. Un humano en una shell no
+puede dirigirse a una sesión federada, solo un agente.
