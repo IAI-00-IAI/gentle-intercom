@@ -1,0 +1,244 @@
+---
+okf_version: "0.2"
+author: process:sofy-01a2117c
+generated:
+  by: process:sofy-01a2117c
+  at: "2026-12-13"
+type: plan
+title: "Plan — canal de intercom federado"
+description: Cómo comparten canal las sesiones nativas y las federadas, con qué permisos, a qué coste y en qué orden.
+tags: [intercom, federacion, plan, permisos]
+---
+
+# Plan — canal de intercom federado
+
+## 0. Qué se decide y qué no
+
+**Requisito de Ricardo, textual:**
+
+> «Lo que quiero es que las sesiones federadas y las nativas puedan compartir el canal de intercom (con los permisos que establecen los peers). Si hay que añadir funcionalidades al intercom se añaden, por eso bifurcamos el intercom a gentle-intercom.»
+
+**La decisión de producto está tomada: el canal se comparte.** Este plan no la discute.
+
+**Lo que este plan decide es el CÓMO**, y para eso hay cuatro decisiones que no son mías. Van en §2, cada una con mi recomendación y su motivo.
+
+## 1. Punto de partida, medido
+
+**Sin repetir la medición de ORQ, que es correcta. Lo que añado es la corrección del alcance:**
+
+```
+src/ en gentle-intercom              NO EXISTE — los ficheros están en la raíz
+federated-transport.ts               14.542 bytes, raíz
+parseFederatedTarget                 index.ts: 4 usos · cli.ts: 0
+```
+
+**Un agente SÍ puede enviar a una sesión federada hoy**, con la herramienta y la forma `@fed:<huella>`: `index.ts:2106-2138` despacha a `sendFederated`. **Verificado ayer con recibo: `Delivered … at level "write"`.**
+
+**Lo que no existe es:**
+
+```
+CLI federado                  cli.ts: 0 usos de parseFederatedTarget
+roster federado visible       el intercom solo lista sesiones locales
+vuelta de la respuesta        {"sent": true} no es un hilo
+```
+
+**Y una asimetría que conviene no olvidar:** el transporte vive en `index.ts`, que es la extensión; `cli.ts` no lo implementa. **Hoy son dos canales de entrada distintos, y compartir el canal exige que se comporten igual.**
+
+## 2. Las cuatro decisiones que son de Ricardo
+
+### D1. ¿Quién es la autoridad del roster federado?
+
+```
+(a) el companion, y el intercom lo consume        <- recomendada
+(b) el broker, que pregunta al companion
+(c) el intercom consulta al companion por su cuenta
+```
+
+**Recomiendo (a).** Motivo: **`federated-transport.ts` ya consulta al companion y no cachea nada**, y el registro de peers **no está persistido hoy** — no hay fichero en disco que lo contenga, se pierde en cada reinicio.
+
+**Añadir un segundo registro (b) crea dos verdades sobre el mismo peer, y la primera pregunta que alguien haga las va a encontrar distintas.** **La regla que aplico es la misma del resto: una sola autoridad, y los demás la leen.**
+
+**Coste:** cero líneas nuevas de estado. **Riesgo:** si el companion no responde, el roster federado está vacío — y debe decir por qué, no parecer vacío.
+
+### D2. ¿Cómo se nombra a una sesión federada?
+
+**Hoy `to` resuelve id → nombre → prefijo, solo en local** (`index.ts:1252-1256`).
+
+**Recomiendo la forma canónica con huella siempre delante:**
+
+```
+<id-o-alias>@fed:<huella>        NEW@fed:d3b92f19 · 01a25da3@fed:d3b92f19
+```
+
+**Reglas, y la primera es la que evita el accidente:**
+
+1. **Un alias o un prefijo SIN huella nunca resuelve a federado.** `NEW` a secas es local o es un error. **Un mensaje al nombre equivocado que llega a la máquina equivocada no se puede recuperar.**
+2. **Dos sesiones con el mismo alias en dos peers: se rechaza y se listan los candidatos.** No se elige por orden, ni por el primero que responda.
+3. **El prefijo corto se admite solo si es único dentro de ese peer.** Cruzando máquinas no hay espacio de ids compartido.
+4. **La huella es la de firma, no la de transporte.** Ya está decidido así y no se cambia: **la identidad firma; el transporte cambia.**
+
+### D3. ¿Dónde está la puerta de permisos?
+
+**Recomiendo: el receptor decide, el emisor avisa.**
+
+**Nuestro registro dice lo que NOSOTROS permitimos; lo que el otro nos permite lo dice él.** Es la regla del bridge y no hay motivo para tener dos.
+
+```
+emisor     comprueba el nivel que conoce, para dar una frase clara y no gastar una llamada
+receptor   decide de verdad: es él quien concede o revoca
+```
+
+**Ya está implementado así a medias:** `decideFederatedSend` (`federated-transport.ts:64`) rechaza `read` antes de llamar, con el motivo escrito — *«a refusal costs no call»* (`:61`). **Y `DEFAULT_PEER_LEVEL = "read"` (`peer-levels.ts:29`) hace que la ausencia sea el mínimo, nunca el máximo.**
+
+**Nivel efectivo = el menor de los dos.** Un `read` en el peer no se compensa con `write` en la sesión.
+
+### D4. ¿Interrumpir o esperar? ¿Y la respuesta?
+
+**Recomiendo: interrumpe o espera según el nivel, y la respuesta vuelve asíncrona por el feed.**
+
+**La mitad del nivel ya está decidida y medida:** `read` espera al turno, `write` interrumpe (`wake.ts`, seis ramas medidas). **Y el grant federado ya lleva el nivel — ayer vino `level=write`.** **No hace falta política nueva: hace falta no inventar una distinta para federado.**
+
+**La mitad de la respuesta tiene tres motivos, y el tercero es el decisivo:**
+
+1. **La ruta responde `{"sent": true}`. No hay hilo que esperar.**
+2. **El receptor puede estar recargando, ocupado o inalcanzable.** Un emisor esperando convierte una red intermitente en un agente bloqueado.
+3. **`E_TARGET_BUSY` se inventó porque un timeout mudo es peor que un rechazo.** **Un `ask` federado síncrono reintroduce ese timeout, ahora cruzando una red.** Sería deshacer la lección con otra forma.
+
+**Y no hay que inventar el correlador: `ReplyTracker` (`reply-tracker.ts:49`) ya existe en local, con `listPending` (`:157`).** **La respuesta federada solo tiene que alimentarlo por una segunda entrada.**
+
+**Consecuencia honesta:** un `ask` federado deja de ser «una llamada que devuelve la respuesta» y pasa a ser **dos mensajes con un identificador de correlación.** **Hay que decirlo en la ayuda del comando, no descubrirlo esperando.**
+
+## 3. Las siete cosas que el plan resuelve
+
+### 3.1 Topología
+
+**Una sola autoridad: el companion del peer.** El intercom **consume** y no cachea; si necesita mostrar algo mientras el peer no responde, lo muestra marcado como **no medido**, nunca como vacío.
+
+```
+intercom (aquí) --> companion aquí --> peer --> sesiones del peer
+                ^
+                +-- mismo camino que ya usa sendFederated hoy
+```
+
+**No se añade un salto por el broker.** El broker conoce sesiones **locales**; el peer lo conoce el companion.
+
+### 3.2 Direccionamiento
+
+Lo de D2, más dos detalles de implementación:
+
+- **El parser se comparte, no se duplica:** `parseFederatedTarget` (`federated-transport.ts:141`) se llama desde `cli.ts` igual que desde `index.ts:2111`.
+- **El orden de resolución no cambia:** federado **antes** de SSH y antes de local, porque los tres contienen `@` (`index.ts:2106`). **Invertir ese orden rompe las tres cosas a la vez.**
+
+### 3.3 Permisos
+
+Lo de D3, con una frase que debe existir en el código y en la ayuda:
+
+> **El nivel lo concede el receptor. Si nuestro registro dice `write` y el suyo dice `read`, no se envía — y el mensaje lo dice con la palabra `read-only`, no con un timeout.**
+
+### 3.4 Semántica
+
+Lo de D4. **El nivel decide, y el nivel ya se consulta.** La fila nueva de la tabla es: *nivel del peer → cómo entra en el receptor*, y reusa `decideWake` en vez de tener su propia copia de la regla.
+
+**Prohibido explícitamente: una segunda tabla de niveles para federado.** Si `peer-levels.ts` no sirve para esto, se corrige el que hay, no se añade otro.
+
+### 3.5 Atribución
+
+**El prefijo de origen lo escribe el servidor que recibe** — `[federated from ricardoPC@6f6285b6 session=01a25da3-…]` — **y eso es lo correcto: no se puede falsificar desde fuera.**
+
+Reglas:
+
+- **Se parsea, no se acepta.** Ningún campo `from` del cuerpo del mensaje tiene autoridad.
+- **Un solo campo de origen, derivado del prefijo.** No se inventa un segundo origen en paralelo al del servidor.
+- **Sin prefijo, el mensaje es local.** No «origen desconocido»: **local.**
+
+### 3.6 Fallo
+
+**Cuatro negativas ya existen y se reusan tal cual** (`federated-transport.ts:34-42`):
+
+```
+not-listed            el peer no lista esa sesión
+read-only             el nivel no permite escribir
+unreachable           el peer no responde
+listed-but-refused    la llamada falla después de que el peer la listó
+```
+
+**Falta una si el grant se revoca a media conversación** — a decidir si es un quinto estado o un `listed-but-refused` con motivo. **Mi recomendación: quinto estado `grant-revoked`, porque el arreglo es distinto: uno se espera, el otro se pide.**
+
+**Regla que aplica aquí y que hoy no se cumple:** *la ausencia de actualización se lee como ausencia de actividad.* **Un peer que no contesta no es un peer sin sesiones.** **El roster debe decir «no medido», no «vacío».**
+
+### 3.7 Lo que no se rompe
+
+**Es la parte que manda sobre las demás: el caso local se usa todos los días y está medido.**
+
+```
+seis ramas del wake (trigger/steer por nivel y estado)
+E_TARGET_BUSY al instante, con el status en la frase
+steer vs trigger
+las seis pruebas del canal local, sin cambios
+```
+
+**Regla de implementación: el camino federado es una rama ANTES de la resolución local, y no toca la resolución local.** Ya es así (`index.ts:2106-2111`); **cualquier cambio que toque `resolveSessionTarget` (`:1927`) o la resolución de `:1252-1256` tiene que pasar la suite local sin modificarla.**
+
+## 4. Fases
+
+**Orden por coste creciente y por dependencia. Cada fase deja el producto utilizable.**
+
+### F1 — CLI federado · 1 commit · pequeño
+
+`cli.ts` llama a `parseFederatedTarget` y `sendFederated`. Rechaza `@fed:` sin huella con la misma frase que ya da `index.ts:153`.
+
+**Qué se prueba:** un `@fed:` bien formado llega a `sendFederated`; uno sin huella sale con la frase; **el envío local por CLI sigue igual** (test de regresión sobre el caso existente).
+
+**Por qué primero:** hoy un humano en una shell no puede dirigirse a una sesión federada. **Es el hueco más barato y el más visible.**
+
+### F2 — Roster federado de solo lectura · 1-2 commits · medio
+
+El listado muestra los peers y sus sesiones **bajo el peer, nunca aplanadas**, siempre con la máquina en el nombre (`NEW@fed:d3b92f19`).
+
+**Qué se prueba:** peer que responde → sesiones bajo su nombre; peer que no responde → **«no medido»** con el motivo; peer ausente → **«no listado»**. **Los tres estados, no dos.**
+
+**Por qué no se aplana:** **una sesión local puede responder y una federada hoy no. Un roster que las pinta iguales miente en la primera pregunta.**
+
+### F3 — La vuelta, por el correlador · 2-3 commits · grande
+
+Un mensaje federado saliente registra su correlación en `ReplyTracker`; un mensaje federado entrante **con el mismo identificador** se entrega como respuesta del `ask` que lo esperaba.
+
+**Depende de la unidad B** (canal de vuelta del companion), que ya está identificada como bloqueada. **No se inventa un protocolo: se reusa el correlador local y se espera a que exista la dirección de vuelta.**
+
+**Qué se prueba:** el mensaje sale con correlación; llega uno con la misma correlación y se entrega como respuesta; **uno sin correlación es un mensaje nuevo, no una respuesta huérfana.**
+
+### F4 — Atribución y negativas con frase · 1 commit · pequeño
+
+Parseo del prefijo de origen del servidor; `grant-revoked` si se decide; la ayuda del comando dice que un `ask` federado responde después.
+
+**Qué se prueba:** prefijo presente → `from` derivado; prefijo ausente → **local**, no desconocido; cada negativa tiene su frase y su nombre.
+
+**Total: 5-7 commits.** **Ninguno toca la resolución local.**
+
+## 5. Lo que NO entra
+
+- **`ask` federado síncrono con espera y vencimiento.** Es el protocolo nuevo que D4 descarta, y reintroduce el timeout mudo.
+- **Adjuntos, `supersedes`, `retryOf`, `noWake` en federado.** Ya se rechazan hoy con frase (`index.ts:2126`), y siguen fuera.
+- **Un segundo registro de peers dentro del intercom.** Dos verdades sobre el mismo peer.
+- **Una segunda tabla de niveles para federado.** Se corrige la que hay o no se añade nada.
+- **Cambiar la resolución local** (`:1252-1256`, `:1927`). Es el camino que se usa todos los días.
+- **Publicar, renombrar, mover `main`.** Este plan no publica nada.
+
+## 6. Efecto sobre el empaquetado
+
+**Este plan NO hace el intercom imprescindible para la federación.**
+
+**La federación sigue siendo servidor↔servidor: Ed25519, HTTP firmado, canal por el WebSocket de la consola.** **Compartir el canal es una comodidad para el agente, no un requisito del protocolo:** sin `gentle-intercom` se federa igual, y lo único que no hay es el canal entre agentes y el contador de preguntas pendientes.
+
+**Por tanto la recomendación de empaquetado no cambia: (a) opcional y documentado** — con el mínimo que hoy falta y que no es una decisión de código:
+
+```
+repo legible desde fuera        hoy GitHub es privado y Forgejo está en una IP de la LAN
+commit fijado en la doc         un SHA, nunca "main" y nunca un rango
+```
+
+**Si Ricardo decidiera que el canal compartido es el producto y no una comodidad, esto cambia y hay que decirlo antes de F1, no después.**
+
+**Y el dato para la guía del operador, que hoy no está escrito:**
+
+> **Sin `gentle-intercom` la federación funciona. Lo que no verás es el canal entre agentes ni el contador de preguntas pendientes.**
