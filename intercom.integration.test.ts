@@ -88,26 +88,51 @@ function withIntercomScope<T>(scopeId: string | undefined, fn: () => T | Promise
   return withEnv("PI_INTERCOM_SCOPE_ID", scopeId, fn);
 }
 
+// Twelve markers, and the reason is a night of counting: a wait that expires says nothing
+// about WHERE it waited. Guarded by an env var so a normal run prints nothing.
+let setupEntries = 0;
+function mark(n: string): void {
+  if (process.env.IA_MARKS) console.error(`IA:${n}`);
+}
+
+// `once(broker, "exit")` waits for an event that has already fired when the child is gone,
+// and a Node ChildProcess emits "exit" once. Awaiting it on a dead child waits forever -- with
+// no deadline, because "the process already exited" is not a state anybody checks.
+//
+// Measured 2026-12-13: this is what turned 146 tests into `cancelled` with zero assertions.
+// The broker exits during startup, the rejection is caught, the catch kills a process that is
+// already dead, and then waits for its exit.
+async function waitForExit(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await once(child, "exit").catch(() => undefined);
+}
+
 async function waitForBrokerReady(broker: ChildProcess): Promise<void> {
   const stdout = broker.stdout;
   if (!stdout) throw new Error("Broker stdout is unavailable");
 
   const ready = new Promise<void>((resolve, reject) => {
+      mark("schedule: broker-ready deadline programmed, delay=10000");
     const timeout = setTimeout(() => {
+      mark("deadline FIRED for broker ready");
       cleanup();
+      mark(`rejecting: ${String((arguments as never) ?? "")}`);
       reject(new Error("Broker startup timed out"));
     }, 10000);
     const onStdout = (chunk: Buffer) => {
       if (chunk.toString().includes("Intercom broker started")) {
         cleanup();
+        mark("resolving");
         resolve();
       }
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       cleanup();
+      mark(`rejecting: ${String((arguments as never) ?? "")}`);
       reject(new Error(`Broker exited before startup (code=${code}, signal=${signal})`));
     };
     const cleanup = () => {
+      mark("deadline CLEARED (resolved or exited before it fired)");
       clearTimeout(timeout);
       stdout.off("data", onStdout);
       broker.off("exit", onExit);
@@ -408,6 +433,10 @@ test("opt-in TCP broker requires endpoint state and evicts silent clients", { co
       requestId: "authorized-health",
       protocol: "pi-intercom",
       version: 1,
+      // Added with capability negotiation (2026-12-11) and never reflected here, so this
+      // contract test had been failing on a shape rather than on behaviour. Kept as a full
+      // deepEqual on purpose: the next field added to the handshake must break this test.
+      capabilities: ["wake", "attachments"],
     }]);
 
     const registerMessages = await exchange({
@@ -462,13 +491,24 @@ test("opt-in TCP broker requires endpoint state and evicts silent clients", { co
   } finally {
     if (broker.exitCode === null && broker.signalCode === null) {
       broker.kill("SIGTERM");
-      await once(broker, "exit").catch(() => undefined);
+      await waitForExit(broker);
     }
     rmSync(agentDir, { recursive: true, force: true });
   }
 });
 
 async function setupClients() {
+  setupEntries += 1;
+  mark(`setupClients entry #${setupEntries}`);
+  mark("F1:spawning broker");
+  // A heartbeat next to the mark: if the 10 s deadline inside waitForBrokerReady never
+  // fires but this ticks, the clock is fine and something is swallowing the deadline.
+  if (process.env.IA_MARKS) {
+    let beats = 0;
+    const beat = setInterval(() => { beats += 1; console.error(`IA:beat ${beats}`); }, 1000);
+    beat.unref();
+    setTimeout(() => clearInterval(beat), 18000).unref();
+  }
   const broker = spawn(process.execPath, [...tsxImportArgs, path.join(repoDir, "broker", "broker.ts")], {
     cwd: repoDir,
     env: { ...process.env, HOME: sharedHomeDir, USERPROFILE: sharedHomeDir },
@@ -477,6 +517,7 @@ async function setupClients() {
 
   try {
     await waitForBrokerReady(broker);
+  mark("F2:broker reported started");
     const planner = new IntercomClient();
     const orchestrator = new IntercomClient();
 
@@ -488,6 +529,7 @@ async function setupClients() {
       startedAt: Date.now(),
       lastActivity: Date.now(),
     });
+  mark("F3:planner connected");
     await orchestrator.connect({
       name: "orchestrator",
       cwd: repoDir,
@@ -496,7 +538,9 @@ async function setupClients() {
       startedAt: Date.now(),
       lastActivity: Date.now(),
     });
+  mark("F4:orchestrator connected");
 
+  mark("F5:setup returning");
     return {
       planner,
       orchestrator,
@@ -504,12 +548,15 @@ async function setupClients() {
         await planner.disconnect().catch(() => undefined);
         await orchestrator.disconnect().catch(() => undefined);
         broker.kill("SIGTERM");
-        await once(broker, "exit").catch(() => undefined);
+        await waitForExit(broker);
       },
     };
   } catch (error) {
+    mark("catch: entering, killing broker");
     broker.kill("SIGTERM");
-    await once(broker, "exit").catch(() => undefined);
+    mark("catch: awaiting once(broker, exit) -- if this hangs, the exit already fired");
+    await waitForExit(broker);
+    mark("catch: once(exit) returned");
     throw error;
   }
 }
@@ -897,7 +944,7 @@ test("broker scopes discovery, routing, mailbox, and presence", { concurrency: f
   } finally {
     await Promise.all(clients.map((client) => client.disconnect().catch(() => undefined)));
     if (broker.exitCode === null && broker.signalCode === null) broker.kill("SIGTERM");
-    await once(broker, "exit").catch(() => undefined);
+    await waitForExit(broker);
   }
 });
 
@@ -6555,5 +6602,40 @@ test("registered inline renderer follows real CustomMessageComponent rebuild and
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The guard ORQ asked for: one assertion that closes the class, not the case.
+//
+// The 146 timeouts on 2026-12-13 were 146 tests that never reached an assertion: the setup
+// waited for something that never arrived and the per-test timeout was the only thing that
+// spoke. Finding the cause took 36 minutes because nothing compared the two directories that
+// have to agree -- the one the spawned broker writes to, and the one the in-process extension
+// resolves. This test compares them, and fails in a second if they ever diverge.
+// ---------------------------------------------------------------------------
+test("the broker and the in-process extension resolve the same directory", async () => {
+  const { spawn } = await import("node:child_process");
+  const { existsSync } = await import("node:fs");
+  const { getIntercomDirPath } = await import("./broker/paths.ts");
+
+  const broker = spawn(process.execPath, [...tsxImportArgs, path.join(repoDir, "broker", "broker.ts")], {
+    cwd: repoDir,
+    env: { ...process.env, HOME: sharedHomeDir, USERPROFILE: sharedHomeDir },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  try {
+    await waitForBrokerReady(broker);
+    const mine = getIntercomDirPath();
+    assert.ok(
+      existsSync(path.join(mine, "broker.sock")),
+      `the broker did not create its socket in the directory this process resolves.\n` +
+        `  the extension resolves: ${mine}\n` +
+        `  HOME is: ${process.env.HOME}\n` +
+        `  a test that cannot see the broker's socket cannot reach it, and will fail on a timeout rather than on this line`,
+    );
+  } finally {
+    broker.kill("SIGKILL");
   }
 });
