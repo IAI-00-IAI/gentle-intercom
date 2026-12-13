@@ -376,7 +376,7 @@ test("opt-in TCP broker requires endpoint state and evicts silent clients", { co
   let stateId = "";
   try {
     await waitForBrokerReady(broker);
-    const endpoint: unknown = JSON.parse(readFileSync(path.join(agentDir, "intercom", "broker.port.json"), "utf-8"));
+    const endpoint: unknown = JSON.parse(readFileSync(path.join(agentDir, "gentle-intercom", "broker.port.json"), "utf-8"));
     if (typeof endpoint !== "object" || endpoint === null || Array.isArray(endpoint)) {
       throw new Error("Invalid TCP endpoint fixture");
     }
@@ -580,7 +580,7 @@ async function waitForReplyMessage(messages: Message[], messageId: string, timeo
 }
 
 function pendingAskRecordPath(messageId: string): string {
-  return path.join(sharedHomeDir, ".pi", "agent", "intercom", "pending-asks", `${encodeURIComponent(messageId)}.json`);
+  return path.join(sharedHomeDir, ".pi", "agent", "gentle-intercom", "pending-asks", `${encodeURIComponent(messageId)}.json`);
 }
 
 function readPendingAskRecord(messageId: string): Record<string, unknown> {
