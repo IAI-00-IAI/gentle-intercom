@@ -23,7 +23,10 @@
 export interface FederatedSession {
   /** The identifier routes take. Never the alias. */
   id: string;
-  /** Null when the peer has not named it. Never accepted as an address. */
+  /**
+   * Null when the peer has not named it. Accepted as an address only with the machine in
+   * front (`NEW@fed:<fingerprint>`) and only when no other session on that peer shares it.
+   */
   alias?: string | null;
   level: FederatedLevel;
 }
@@ -34,6 +37,12 @@ export type FederatedLevel = "read" | "write" | "admin";
 export type FederatedRefusalKind =
   /** The peer does not list it: not shared with us, or no such session. */
   | "not-listed"
+  /**
+   * The name we were given matches more than one session on the peer. Kept apart from
+   * `not-listed` because the remedy is the opposite of nothing-found: the sessions exist,
+   * and the caller has to name an id instead of an alias that two of them share.
+   */
+  | "ambiguous-name"
   /** The peer lists it, and our level there does not allow writing. */
   | "read-only"
   /** We could not ask the peer at all. */
@@ -48,7 +57,7 @@ export interface FederatedRefusal {
 }
 
 export type FederatedDecision =
-  | { allowed: true; level: FederatedLevel }
+  | { allowed: true; level: FederatedLevel; sessionId: string }
   | { allowed: false; refusal: FederatedRefusal };
 
 /**
@@ -63,32 +72,54 @@ export type FederatedDecision =
  */
 export function decideFederatedSend(
   sessions: readonly FederatedSession[],
-  sessionId: string,
+  sessionIdOrAlias: string,
 ): FederatedDecision {
-  const listed = sessions.find((session) => session.id === sessionId);
+  // The id first, because the id is the address the peer routes on and an alias is a
+  // label. Then the alias, which the roster publishes and a person reads: measured
+  // 2026-12-13, `NEW@fed:<fingerprint>` was refused as "not-listed" while that same
+  // roster listed a session with alias NEW at level write. A refusal that names two
+  // false causes is worse than no text at all.
+  const byId = sessions.find((session) => session.id === sessionIdOrAlias);
+  if (byId) return allowFederated(byId);
 
-  if (!listed) {
+  const wanted = sessionIdOrAlias.toLowerCase();
+  const byAlias = sessions.filter((session) => (session.alias ?? "").toLowerCase() === wanted);
+  if (byAlias.length === 1) return allowFederated(byAlias[0]);
+  if (byAlias.length > 1) {
+    // Never guessed. Two sessions can share a label the way two files can share a name in
+    // different directories; without the directory, picking one is a coin toss with mail.
+    const ids = byAlias.map((session) => session.id.slice(0, 8)).join(", ");
     return {
       allowed: false,
       refusal: {
-        kind: "not-listed",
-        because:
-          `the peer does not list "${sessionId}": it is not shared with us, or no session has that id`,
+        kind: "ambiguous-name",
+        because: `"${sessionIdOrAlias}" is an alias of ${byAlias.length} sessions on that peer (${ids}); name the session id, because an alias two sessions share cannot be resolved`,
       },
     };
   }
 
-  if (listed.level === "read") {
+  return {
+    allowed: false,
+    refusal: {
+      kind: "not-listed",
+      because: `the peer lists no session with id or alias "${sessionIdOrAlias}" among the ${sessions.length} it shares with us`,
+    },
+  };
+}
+
+function allowFederated(session: FederatedSession): FederatedDecision {
+  if (session.level === "read") {
     return {
       allowed: false,
       refusal: {
         kind: "read-only",
-        because: `the peer shares "${sessionId}" with us at level "read", and writing needs "write" or above`,
+        because: `the peer shares "${session.id}" with us at level "read", and writing needs "write" or above`,
       },
     };
   }
-
-  return { allowed: true, level: listed.level };
+  // The id, not what was typed: the peer routes on the id, and an alias that reached this
+  // point may be the only thing the caller knew.
+  return { allowed: true, level: session.level, sessionId: session.id };
 }
 
 /**
@@ -263,14 +294,14 @@ export async function sendFederated(
 
   let accepted: boolean;
   try {
-    accepted = await deps.postPrompt(row.fingerprint, target.sessionId, text, correlation.replyTo);
+    accepted = await deps.postPrompt(row.fingerprint, decision.sessionId, text, correlation.replyTo);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     return { delivered: false, refusal: unreachable(`prompt call: ${why}`) };
   }
 
   if (!accepted) {
-    return { delivered: false, refusal: refusedAfterListing(target.sessionId) };
+    return { delivered: false, refusal: refusedAfterListing(decision.sessionId) };
   }
 
   return { delivered: true, peer: row.fingerprint, level: decision.level };

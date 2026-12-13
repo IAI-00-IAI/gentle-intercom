@@ -28,17 +28,19 @@ test("a session the peer lists at write may be written", () => {
   assert.equal(decision.level, "write");
 });
 
-test("a session the peer does not list is not-listed, and says the two causes", () => {
+test("a session the peer does not list is not-listed, and says what it actually searched", () => {
   const decision = decideFederatedSend([session("other", "write")], "abc");
 
   assert.equal(decision.allowed, false);
   if (decision.allowed) return;
   assert.equal(decision.refusal.kind, "not-listed");
-  assert.match(
-    decision.refusal.because,
-    /not shared with us, or no session has that id/,
-    "the list cannot tell sharing from existence, and the message must not pretend it can",
-  );
+  // Measured 2026-12-13: `NEW@fed:<fingerprint>` was refused with "it is not shared with us,
+  // or no session has that id" while the roster of the same minute listed alias NEW at
+  // level write. Both causes were false, and a refusal that names two false causes sends
+  // the reader to the wrong place. It now says what it looked at and how much it saw.
+  assert.match(decision.refusal.because, /lists no session with id or alias "abc"/);
+  assert.match(decision.refusal.because, /among the 1 it shares with us/);
+  assert.doesNotMatch(decision.refusal.because, /not shared with us/, "the list cannot tell sharing from existence");
 });
 
 test("a session listed at read is refused as read-only, not as missing", () => {
@@ -71,15 +73,46 @@ test("admin may write, because it is above write", () => {
   assert.equal(decision.allowed, true);
 });
 
-test("the alias is never an address", () => {
+test("an alias reaches its session through its peer, and the route still uses the id", () => {
   const listed: FederatedSession = { id: "uuid-1", alias: "ORKU", level: "write" };
 
-  assert.equal(
-    decideFederatedSend([listed], "ORKU").allowed,
-    false,
-    "addressing by alias would name a session the peer cannot find; id drives",
-  );
-  assert.equal(decideFederatedSend([listed], "uuid-1").allowed, true);
+  const byAlias = decideFederatedSend([listed], "ORKU");
+  assert.equal(byAlias.allowed, true, "the roster publishes the alias, so the address must accept it");
+  if (!byAlias.allowed) return;
+  assert.equal(byAlias.sessionId, "uuid-1", "the peer routes on the id, never on the label");
+  assert.equal(byAlias.level, "write");
+
+  // The alias only ever resolves inside a peer that was already resolved by fingerprint:
+  // a bare alias never reaches this function without one.
+  assert.equal(decideFederatedSend([listed], "orku").allowed, true, "an alias is a label, not a case-sensitive id");
+
+  const byId = decideFederatedSend([listed], "uuid-1");
+  assert.equal(byId.allowed, true);
+  if (!byId.allowed) return;
+  assert.equal(byId.sessionId, "uuid-1");
+});
+
+test("an alias shared by two sessions is refused by name, never guessed", () => {
+  const a: FederatedSession = { id: "aaaaaaaa-1111", alias: "NEW", level: "write" };
+  const b: FederatedSession = { id: "bbbbbbbb-2222", alias: "NEW", level: "write" };
+
+  const decision = decideFederatedSend([a, b], "NEW");
+  assert.equal(decision.allowed, false);
+  if (decision.allowed) return;
+  assert.equal(decision.refusal.kind, "ambiguous-name", "found, but not resolvable: not the same as absent");
+  assert.match(decision.refusal.because, /alias of 2 sessions/);
+  assert.match(decision.refusal.because, /aaaaaaaa/, "the refusal names the candidates");
+  assert.match(decision.refusal.because, /bbbbbbbb/);
+  assert.match(decision.refusal.because, /name the session id/);
+});
+
+test("read-only still refuses when the session is reached by alias", () => {
+  const listed: FederatedSession = { id: "uuid-1", alias: "NEW", level: "read" };
+
+  const decision = decideFederatedSend([listed], "NEW");
+  assert.equal(decision.allowed, false);
+  if (decision.allowed) return;
+  assert.equal(decision.refusal.kind, "read-only", "reaching it by label does not grant the level");
 });
 
 test("listing first means a read peer is refused without a call", () => {
