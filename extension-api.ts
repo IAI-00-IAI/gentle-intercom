@@ -1,3 +1,4 @@
+import type { FederatedPendingAsk } from "./federated-pending.ts";
 import type { SessionInfo } from "./types.ts";
 
 export const INTERCOM_EXTENSION_REGISTER_EVENT = "intercom:extension-register";
@@ -75,7 +76,14 @@ export type IntercomExtensionEvent =
   | { type: "state_result"; committed: boolean; revision: number; reason?: string }
   | { type: "session_joined"; session: SessionInfo }
   | { type: "session_left"; sessionId: string }
-  | { type: "presence_update"; session: SessionInfo };
+  | { type: "presence_update"; session: SessionInfo }
+  /**
+   * The federated questions waiting for an answer here, keyed by (fingerprint, ask).
+   *
+   * Emitted on every change, and the empty list is emitted too: a consumer that merges cannot be
+   * told "nothing" by silence -- absent means "leave what you had", which is the opposite.
+   */
+  | { type: "federated_pending"; asks: readonly FederatedPendingAsk[] };
 
 export interface IntercomExtensionChannel {
   readonly namespace: string;

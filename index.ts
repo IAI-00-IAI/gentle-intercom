@@ -46,6 +46,7 @@ import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { companionAdminUrl, createCompanionDeps, federatedSendOptions, parseFederatedTarget, sendFederated } from "./federated-transport.ts";
 import { claimsFederated, classifyFederatedArrival, parseFederatedPrefix } from "./federated-inbound.ts";
 import { FederatedAsks } from "./federated-asks.ts";
+import { buildFederatedPending } from "./federated-pending.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
 import { formatHandoverMessage, generateHandoverBody, readGitState } from "./handover.ts";
 import { isIdleWakePending, releaseIdleWake, reserveIdleWake } from "./idle-wake.ts";
@@ -802,6 +803,20 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   const latestOutboundReceipts = new Map<string, { status: MessageReceiptStatus; timestamp: number; detail?: string }>();
   const outboxRequestIds = new Set<string>();
   const pendingOutboxRequests = new Map<string, PendingOutboxRequest>();
+  /**
+   * Tell anyone in this session who cares how many federated questions are waiting.
+   *
+   * In-process, so no socket and no daemon: the console's bridge is another extension in the same
+   * session and can listen. Emitted on every change, and the empty list is emitted too, because
+   * the consumer merges patches and absence means "keep what you had".
+   */
+  function publishFederatedPending(): void {
+    emitLocalExtensionEvent("gentle-intercom.pending", {
+      type: "federated_pending",
+      asks: buildFederatedPending(replyTracker.listPending()),
+    });
+  }
+
   function dismissIncomingAsk(messageId: string): void {
     replyTracker.dismissPendingAsk(messageId);
     dropHeldInboundMessage(messageId, { status: "acknowledged", detail: "answered before injection" });
@@ -2720,6 +2735,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       undefined,
       { correlationId },
     );
+    publishFederatedPending();
     return { action: "continue" as const };
   });
 
