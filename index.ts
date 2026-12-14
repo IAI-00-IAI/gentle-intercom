@@ -906,7 +906,15 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
               : reachable === false
                 ? `No federated answer from ${ask.to} within the deadline, and the peer no longer answers: the question was likely lost.`
                 : `No federated answer from ${ask.to} within the deadline, and the peer could not be asked: treat it as lost.`;
+        // Two destinations on purpose. The receipt is the sender-side diagnostic a peer or a log
+        // reads; the session message is how the agent that asked learns the outcome at all. A
+        // receipt alone would leave the agent waiting for something it never sees.
         emitMessageReceipt(ask.id, outcome === "answered" ? "injected" : "expired", text);
+        try {
+          pi.sendMessage({ customType: "intercom_message", content: text, display: true, details: { federatedAsk: ask.id, outcome } });
+        } catch {
+          // The session may be shutting down; the receipt above already recorded the outcome.
+        }
       };
       // Reachability is a question for the daemon, and guessing it from a timer would be the
       // "cause chosen by resemblance" this project keeps paying for.
@@ -3397,7 +3405,7 @@ Usage:
               federatedAsk,
               message,
               createCompanionDeps(companionAdminUrl()),
-              federatedSendOptions(askId, connectedClient.sessionId),
+              federatedSendOptions(askId, connectedClient?.sessionId),
             );
             if (!sent.delivered) {
               federatedAsks.refused(askId);
