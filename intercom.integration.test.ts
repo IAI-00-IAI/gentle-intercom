@@ -756,7 +756,11 @@ async function waitForReplyMessage(messages: Message[], messageId: string, timeo
 }
 
 function pendingAskRecordPath(messageId: string): string {
-  return path.join(sharedHomeDir, ".pi", "agent", "gentle-intercom", "pending-asks", `${encodeURIComponent(messageId)}.json`);
+  // Built from the resolved directory, not from a hand-sewn path. `.pi/agent` was hardcoded
+  // here and stopped being the truth when the fixture began isolating PI_CODING_AGENT_DIR --
+  // the broker wrote under the fixture home and this read under a directory nobody used, so
+  // four pending-ask tests failed with ENOENT on a path that was never real.
+  return path.join(getIntercomDirPath(), "pending-asks", `${encodeURIComponent(messageId)}.json`);
 }
 
 function readPendingAskRecord(messageId: string): Record<string, unknown> {
