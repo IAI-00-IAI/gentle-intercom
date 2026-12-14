@@ -249,9 +249,20 @@ export async function sendFederated(
   target: FederatedTarget,
   text: string,
   deps: FederatedDeps,
-  options: { replyTo?: string } = {},
+  options: { replyTo?: string; fromSession?: string } = {},
 ): Promise<FederatedSendResult> {
   const correlation = checkReplyTo(options.replyTo);
+  // The return address: who is asking, on this side. Optional, because a send from a pipe or a
+  // script has no session behind it, and an invented one would answer the wrong place.
+  const origin = checkReplyTo(options.fromSession);
+  if (!origin.ok) {
+    // Same rule as the correlation: an address we cannot vouch for is not dropped, because a
+    // send with no return address looks identical to one whose address was thrown away.
+    return {
+      delivered: false,
+      refusal: { kind: "not-listed", because: `fromSession: ${origin.because}` },
+    };
+  }
   if (!correlation.ok) {
     // Refused before any call, because a bad correlation is not a problem with the peer:
     // it is a message we cannot join an answer to, and sending it would hide that.
@@ -294,7 +305,13 @@ export async function sendFederated(
 
   let accepted: boolean;
   try {
-    accepted = await deps.postPrompt(row.fingerprint, decision.sessionId, text, correlation.replyTo);
+    accepted = await deps.postPrompt(
+      row.fingerprint,
+      decision.sessionId,
+      text,
+      correlation.replyTo,
+      origin.replyTo,
+    );
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     return { delivered: false, refusal: unreachable(`prompt call: ${why}`) };
@@ -347,7 +364,7 @@ export function createCompanionDeps(
       const body = (await response.json()) as { peers?: readonly FederatedPeerRow[] };
       return body.peers ?? [];
     },
-    postPrompt: async (peer, sessionId, text, replyTo) => {
+    postPrompt: async (peer, sessionId, text, replyTo, fromSession) => {
       const response = await fetchImpl(
         `${baseUrl}/api/federation/peers/${encodeURIComponent(peer)}/sessions/${encodeURIComponent(sessionId)}/prompt`,
         {
@@ -355,7 +372,14 @@ export function createCompanionDeps(
           headers: { "content-type": "application/json" },
           // A field, never inside the text: a correlation id in free text is a value
           // nobody validates, and the first rewrite detaches the reply silently.
-          body: JSON.stringify(replyTo === undefined ? { text } : { text, replyTo }),
+          // Both are fields, never inside the text, and both are omitted rather than sent
+          // empty: absent means "no correlation" and "no return address", which are different
+          // facts from an empty value and must stay distinguishable at the far end.
+          body: JSON.stringify({
+            text,
+            ...(replyTo === undefined ? {} : { replyTo }),
+            ...(fromSession === undefined ? {} : { fromSession }),
+          }),
         },
       );
       // 404 is the daemon's single answer for four situations, which is why the decision

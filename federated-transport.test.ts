@@ -429,3 +429,48 @@ test("the body sends replyTo as its own key, and omits it when absent", async ()
   assert.deepEqual(JSON.parse(bodies[0]), { text: "hola", replyTo: "ask-42" });
   assert.deepEqual(JSON.parse(bodies[1]), { text: "hola" }, "absent must not become a key with undefined");
 });
+
+// ---------------------------------------------------------------------------
+// The return address (piece 1 of the from_session contract, 2026-12-14)
+//
+// The transport can carry it and the receiving daemon writes it into the prefix; what was
+// missing was the extension ever sending it, so every answer arrived without one and the
+// peer could not tell who was talking. Two cases, because absence is legitimate too.
+// ---------------------------------------------------------------------------
+
+test("the outgoing body carries the return address when there is one", async () => {
+  const bodies: unknown[] = [];
+  const deps = createCompanionDeps("http://daemon", async (url, init) => {
+    if (url.endsWith("/api/federation/sessions")) {
+      return { status: 200, ok: true, json: async () => ({ peers: [{ fingerprint: "f".repeat(64), label: "peer", fetch: "answered", sessions: [{ id: "s1", level: "write" }] }] }) };
+    }
+    bodies.push(JSON.parse(init!.body!));
+    return { status: 200, ok: true, json: async () => ({ sent: true }) };
+  });
+
+  const result = await sendFederated(
+    { sessionId: "s1", peerPrefix: "f".repeat(64) } as never,
+    "hola",
+    deps,
+    { replyTo: "ask-1", fromSession: "my-session" },
+  );
+  assert.equal(result.delivered, true);
+  assert.deepEqual(bodies[0], { text: "hola", replyTo: "ask-1", fromSession: "my-session" });
+});
+
+test("with no return address the field is absent, not empty", async () => {
+  // A send from a pipe or a script has no session behind it. An invented address answers the
+  // wrong place, and an empty string is a value the far end would have to guess about.
+  const bodies: unknown[] = [];
+  const deps = createCompanionDeps("http://daemon", async (url, init) => {
+    if (url.endsWith("/api/federation/sessions")) {
+      return { status: 200, ok: true, json: async () => ({ peers: [{ fingerprint: "f".repeat(64), label: "peer", fetch: "answered", sessions: [{ id: "s1", level: "write" }] }] }) };
+    }
+    bodies.push(JSON.parse(init!.body!));
+    return { status: 200, ok: true, json: async () => ({ sent: true }) };
+  });
+
+  await sendFederated({ sessionId: "s1", peerPrefix: "f".repeat(64) } as never, "hola", deps, {});
+  assert.deepEqual(bodies[0], { text: "hola" });
+  assert.ok(!("fromSession" in (bodies[0] as object)));
+});

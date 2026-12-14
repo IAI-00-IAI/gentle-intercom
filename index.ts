@@ -3444,7 +3444,9 @@ Usage:
                 federatedTarget,
                 message,
                 createCompanionDeps(companionAdminUrl()),
-                { replyTo: target.message.id },
+                // The return address is this session: the peer cannot answer back otherwise, and it
+                // cannot deduce it -- the prefix it writes names the destination, not the sender.
+                { replyTo: target.message.id, fromSession: connectedClient.sessionId },
               );
               if (!federated.delivered) {
                 return {
