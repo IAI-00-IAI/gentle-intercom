@@ -44,6 +44,7 @@ import { currentHerdrHost, openProjectPane, resolveTargetInCwd, waitForProjectSe
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { companionAdminUrl, createCompanionDeps, parseFederatedTarget, sendFederated } from "./federated-transport.ts";
+import { claimsFederated, parseFederatedPrefix } from "./federated-inbound.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
 import { formatHandoverMessage, generateHandoverBody, readGitState } from "./handover.ts";
 import { isIdleWakePending, releaseIdleWake, reserveIdleWake } from "./idle-wake.ts";
@@ -2562,6 +2563,45 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     });
   });
   const unsubscribeOutboxRequest = pi.events.on(INTERCOM_OUTBOX_REQUEST_EVENT, handleOutboxRequest);
+
+  // A federated message arrives as a user prompt whose text begins with the daemon-written
+  // prefix. Without this it is an anonymous prompt: the agent can read it and has nothing to
+  // reply to, because `reply` needs a message id that this broker never issued.
+  //
+  // The sender is represented as `<sessionId>@fed:<fingerprint>`, which is exactly the address
+  // the transport accepts, so nothing new has to be invented to route the answer back. The
+  // message id is the correlation id the receiving daemon carried, so a reply carries the same
+  // one home.
+  pi.on("input", (event) => {
+    if (!claimsFederated(event.text ?? "")) return { action: "continue" as const };
+    const parsed = parseFederatedPrefix(event.text);
+    if (!parsed) {
+      // Federated and unreadable is not the same as not federated: saying so is the difference
+      // between "nobody wrote to you" and "somebody did, in a form I cannot vouch for".
+      emitMessageReceipt("federated-malformed", "acknowledged", "a federated prefix arrived that could not be parsed");
+      return { action: "continue" as const };
+    }
+    const messageId = parsed.replyTo ?? `federated-${Date.now().toString(36)}`;
+    replyTracker.recordIncomingMessage(
+      {
+        id: `${parsed.origin.sessionId}@fed:${parsed.origin.fingerprintPrefix}`,
+        name: parsed.origin.label,
+        cwd: "",
+        model: "",
+        pid: 0,
+        startedAt: Date.now(),
+        lastActivity: Date.now(),
+      },
+      {
+        id: messageId,
+        timestamp: Date.now(),
+        content: { text: parsed.body },
+        expectsReply: true,
+      },
+    );
+    return { action: "continue" as const };
+  });
+
   pi.on("session_start", (_event, ctx) => {
     if (!config.enabled) {
       return;
@@ -3347,6 +3387,29 @@ Usage:
               return {
                 content: [{ type: "text", text: "Cannot message the current session" }],
                 details: { error: true },
+              };
+            }
+            // A federated sender is addressed `<sessionId>@fed:<fingerprint>`, which is the form the
+            // transport already accepts. Routing it here rather than teaching the broker about peers
+            // keeps one transport: the broker is per machine and has no key to sign with.
+            const federatedTarget = parseFederatedTarget(target.from.id);
+            if (federatedTarget) {
+              const federated = await sendFederated(
+                federatedTarget,
+                message,
+                createCompanionDeps(companionAdminUrl()),
+                { replyTo: target.message.id },
+              );
+              if (!federated.delivered) {
+                return {
+                  content: [{ type: "text", text: `Federated reply refused (${federated.refusal.kind}): ${federated.refusal.because}` }],
+                  details: { error: true, federated: true },
+                };
+              }
+              dismissIncomingAsk(target.message.id);
+              return {
+                content: [{ type: "text", text: `Reply sent to ${target.from.name || target.from.id} over the federation, at level "${federated.level}"` }],
+                details: { federated: true, replyTo: target.message.id, recipientLabel: target.from.name || target.from.id },
               };
             }
             const result = await connectedClient.send(target.from.id, {

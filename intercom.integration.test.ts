@@ -6783,3 +6783,31 @@ test("the broker and the in-process extension resolve the same directory", async
     await waitForExit(broker);
   }
 });
+
+test("a federated prompt is registered so the agent can answer it back through the federation", async () => {
+  const { default: piIntercomExtension } = await import("./index.ts");
+  const harness = createExtensionHarness("federated-receiver");
+  piIntercomExtension(harness.pi as never);
+  await harness.emitLifecycle("session_start");
+  try {
+    const text = "[federated from ricardoPC@6f6285b6 ask=abc123 session=01a25da3-49bd-70af-9fde-e28faa39e5cf] hola";
+    await harness.emitLifecycle("input", { text, source: "rpc" });
+
+    const tool = harness.tools.find((entry) => entry.name === "intercom")!;
+    const reply = await tool.execute(
+      "reply-to-federated",
+      { action: "reply", replyTo: "abc123", message: "vuelta" },
+      new AbortController().signal,
+      undefined,
+      harness.ctx,
+    );
+    const out = reply.content?.[0]?.text ?? "";
+    // The point of the test: without the input handler there is no such ask and the tool says
+    // so; with it, the reply takes the federated route and fails only because a test has no
+    // peer to reach. Either refusal is fine, an "unknown ask" is not.
+    assert.doesNotMatch(out, /no pending|not found|Unknown/i, `the federated entrant was not registered: ${out}`);
+    assert.match(out, /Federated reply refused|over the federation/, out);
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+  }
+});
