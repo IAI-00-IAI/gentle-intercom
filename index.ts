@@ -2616,8 +2616,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     if (!parsed.origin.replySessionId) {
       // No return address. Today this is every federated message: the prefix carries the
       // destination, not the sender, and answering the destination means answering yourself
-      // (measured 2026-12-14: NEW2 replied and got "the peer lists no session with id or alias
-      // 01a27259..." -- its own session). Registering it as answerable would be a promise the
+      // (measured 2026-12-14: a receiver replied and the peer answered "no session with id or
+      // alias <its own session>" -- it was answering itself). Registering it as answerable
+      // would be a promise the transport cannot keep, so it says what it is.
       // transport cannot keep, so it says what it is.
       emitMessageReceipt(
         parsed.replyTo ?? `federated-${Date.now().toString(36)}`,

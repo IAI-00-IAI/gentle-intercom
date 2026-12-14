@@ -28,8 +28,8 @@ export interface FederatedOrigin {
    * The session on the peer this message was DELIVERED to, not the one that sent it.
    *
    * Measured 2026-12-14 in the field: the prefix says `session=<destination>`, and a reader
-   * that treats it as the origin answers itself. NEW2 tried `reply` and got back
-   * "the peer lists no session with id or alias 01a27259..." where that id was its own
+   * that treats it as the origin answers itself: a receiver replied and the peer answered
+   * "no session with id or alias <its own session>" -- it was answering itself
    * session. The name says `destination` so nobody repeats the mistake.
    */
   destinationSessionId: string;
@@ -71,7 +71,7 @@ export function parseFederatedPrefix(text: string): FederatedInbound | null {
   // The label is the owner's name for the peer and is not validated against spaces, so the
   // origin can span more than one token. Everything up to and including the token that ends
   // in `@<8 hex>` is the origin; the rest must be fields. Taking the first such token keeps
-  // `mi peer@d3b92f19` readable instead of dropping it as malformed.
+  // `mi peer@0123abcd` readable instead of dropping it as malformed.
   const originAt = tokens.findIndex((token) => ORIGIN.test(token));
   if (originAt < 0) return null;
   const originField = tokens.slice(0, originAt + 1).join(" ");
