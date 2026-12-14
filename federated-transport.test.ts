@@ -14,6 +14,7 @@ import {
   refusedAfterListing,
   unreachable,
   type FederatedSession,
+  federatedSendOptions,
 } from "./federated-transport.ts";
 
 function session(id: string, level: "read" | "write" | "admin"): FederatedSession {
@@ -473,4 +474,24 @@ test("with no return address the field is absent, not empty", async () => {
   await sendFederated({ sessionId: "s1", peerPrefix: "f".repeat(64) } as never, "hola", deps, {});
   assert.deepEqual(bodies[0], { text: "hola" });
   assert.ok(!("fromSession" in (bodies[0] as object)));
+});
+
+test("both branches build their options the same way, and absence stays absence", () => {
+  // The plain send and the reply must agree, and the field that made them disagree was found
+  // in the published tree rather than by a test: the reply passed the origin and the send did
+  // not, so a NEW message arrived with no return address while an answer had one.
+  assert.deepEqual(
+    federatedSendOptions("ask-1", "my-session"),
+    { replyTo: "ask-1", fromSession: "my-session" },
+    "an answer carries both",
+  );
+  assert.deepEqual(
+    federatedSendOptions(undefined, "my-session"),
+    { fromSession: "my-session" },
+    "a new message still carries the return address, and no correlation",
+  );
+  const fromConsole = federatedSendOptions(undefined, undefined);
+  assert.deepEqual(fromConsole, {}, "a prompt typed at the console has no session behind it");
+  assert.ok(!("fromSession" in fromConsole), "the key is absent, not empty");
+  assert.ok(!("fromSession" in federatedSendOptions("ask-1", undefined)));
 });

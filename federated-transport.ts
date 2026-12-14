@@ -431,3 +431,21 @@ export function checkReplyTo(
   }
   return { ok: true, replyTo };
 }
+
+/**
+ * The options a federated send carries, built in one place so both branches agree.
+ *
+ * A message that leaves a session has a return address, and that is not only true for answers:
+ * the receiver needs it to reply at all, and it cannot deduce it, because the prefix it writes
+ * names the destination. Absent stays absent for the one case that has no session behind it --
+ * a prompt typed at the console -- and an invented address answers the wrong place.
+ */
+export function federatedSendOptions(
+  replyTo: string | undefined,
+  fromSession: string | undefined,
+): { replyTo?: string; fromSession?: string } {
+  return {
+    ...(replyTo === undefined ? {} : { replyTo }),
+    ...(fromSession === undefined || fromSession.length === 0 ? {} : { fromSession }),
+  };
+}

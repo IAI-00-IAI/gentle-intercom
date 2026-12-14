@@ -43,7 +43,7 @@ import { formatContextUsage } from "./format-context.ts";
 import { currentHerdrHost, openProjectPane, resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
-import { companionAdminUrl, createCompanionDeps, parseFederatedTarget, sendFederated } from "./federated-transport.ts";
+import { companionAdminUrl, createCompanionDeps, federatedSendOptions, parseFederatedTarget, sendFederated } from "./federated-transport.ts";
 import { claimsFederated, classifyFederatedArrival, parseFederatedPrefix } from "./federated-inbound.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
 import { formatHandoverMessage, generateHandoverBody, readGitState } from "./handover.ts";
@@ -2163,7 +2163,10 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
           federatedTarget,
           message,
           createCompanionDeps(companionAdminUrl()),
-          replyTo === undefined ? {} : { replyTo },
+          // Any message that leaves a session has a return address, not only an answer: the
+          // receiver needs it to reply at all, and it cannot deduce it -- the prefix it writes
+          // names the destination. Absent stays absent when there is no session behind the send.
+          federatedSendOptions(replyTo, connectedClient.sessionId),
         );
         if (!federated.delivered) {
           // Naming the kind and its reason is the whole value: a federated prompt cannot
@@ -3446,7 +3449,7 @@ Usage:
                 createCompanionDeps(companionAdminUrl()),
                 // The return address is this session: the peer cannot answer back otherwise, and it
                 // cannot deduce it -- the prefix it writes names the destination, not the sender.
-                { replyTo: target.message.id, fromSession: connectedClient.sessionId },
+                federatedSendOptions(target.message.id, connectedClient.sessionId),
               );
               if (!federated.delivered) {
                 return {
