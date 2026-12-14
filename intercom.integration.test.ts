@@ -6770,5 +6770,8 @@ test("the broker and the in-process extension resolve the same directory", async
     );
   } finally {
     broker.kill("SIGKILL");
+    // Same lesson as everywhere else in this file: killing is not the same as gone, and the
+    // afterEach leak detector is right to complain if this returns first.
+    await waitForExit(broker);
   }
 });
