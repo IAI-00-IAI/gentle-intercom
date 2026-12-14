@@ -751,3 +751,47 @@ motivo: un `emit` que no puede decir «no hay nadie» convierte un canal roto en
 SOFY   events?.emit("gentle-intercom:pending", …)      index.ts:820
 CODY   pi.events?.on('gentle-intercom:pending', …)     src/index.ts:104
 ```
+
+### A14 · Los desenlaces del `ask` asíncrono, vistos en campo
+
+**Medido el 2026-12-14 por la sesión emisora, con las horas del log:**
+
+```
+22:26:48.259Z  PC_new1 emite ask a HP_new0@fed:d3b92f19
+               -> {"federated":true,"askId":"fed-mxnuedhg-6c2t40"}
+22:26:57.219Z  llega la respuesta; el prefijo trae
+               ask=fed-mxnuedhg-6c2t40 · from_session=<emisor> · session=<destino>
+22:27:01.502Z  asienta en la sesión: «Federated answer arrived from HP_new0@fed:d3b92f19.»
+               details {"federatedAsk":"fed-mxnuedhg-6c2t40","outcome":"answered"}
+```
+
+**Nueve segundos de ida y vuelta, un solo asentamiento, y el id es exactamente el que se emitió.**
+**Es el desenlace `answered`, y es el primero que se ve cerrar solo.**
+
+**Y una comprobación que el propio log demuestra:** **el camino `answered` no registra un pendiente
+entrante.** **Una respuesta no es una pregunta nueva, y registrarla habría invitado a contestar a
+una respuesta.**
+
+### Lo que el desorden del HP sí y no tocó
+
+**En el HP se vació su `pending` local al contestar sin `replyTo` teniendo dos abiertos** —su
+`orq-snapshot-1` era una sonda y se descarta—. **Pero lo que el emisor recibió llevaba la
+correlación correcta.**
+
+**Así que el defecto del skill no corrompió la respuesta: ensució la contabilidad de quien
+contestó.** **Es la diferencia entre un dato perdido y un dato mal apuntado, y el emisor no lo notó
+porque lo que le importaba —el id— llegó intacto.**
+
+### El desenlace que sigue sin observarse
+
+**`timed-out`.** **El código lo distingue en tres frases —no contestó, se perdió, no se pudo
+preguntar— consultando al daemon antes de elegir, y **ninguna de las tres se ha visto salir en
+campo**.** **Un plazo que se cumple y dice por qué es lo que falta; el mecanismo está probado y el
+reloj no.**
+
+**Y el reparto de la evidencia queda así, sin adornos:**
+```
+answered    visto en campo, con id y hora
+refused     visto en campo hoy, cuando el peer rechazó el nombre del destino
+timed-out   no visto: el único de los tres que nadie ha esperado
+```
