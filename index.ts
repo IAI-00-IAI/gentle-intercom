@@ -45,6 +45,7 @@ import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { companionAdminUrl, createCompanionDeps, federatedSendOptions, parseFederatedTarget, sendFederated } from "./federated-transport.ts";
 import { claimsFederated, classifyFederatedArrival, parseFederatedPrefix } from "./federated-inbound.ts";
+import { FederatedAsks } from "./federated-asks.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
 import { formatHandoverMessage, generateHandoverBody, readGitState } from "./handover.ts";
 import { isIdleWakePending, releaseIdleWake, reserveIdleWake } from "./idle-wake.ts";
@@ -884,6 +885,57 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     const receipt = latestOutboundReceipts.get(messageId);
     return receipt ? receipt.status : fallback;
   }
+  /**
+   * The waits a federated ask leaves behind. It never blocks: the answer arrives as its own
+   * message, which is what D4 chose over a caller waiting on a network.
+   */
+  const federatedAsks = new FederatedAsks({
+    deadlineMs: federatedAskDeadlineMs(),
+    timers: {
+      schedule: (fn, ms) => setTimeout(fn, ms),
+      cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    },
+    onSettle: (ask, outcome) => {
+      const settle = (reachable: boolean | null) => {
+        const text = outcome === "answered"
+          ? `Federated answer arrived from ${ask.to}.`
+          : outcome === "refused"
+            ? `Federated ask to ${ask.to} was refused by the peer.`
+            : reachable === true
+              ? `No federated answer from ${ask.to} within the deadline; the peer still answers, so it did not reply.`
+              : reachable === false
+                ? `No federated answer from ${ask.to} within the deadline, and the peer no longer answers: the question was likely lost.`
+                : `No federated answer from ${ask.to} within the deadline, and the peer could not be asked: treat it as lost.`;
+        emitMessageReceipt(ask.id, outcome === "answered" ? "injected" : "expired", text);
+      };
+      // Reachability is a question for the daemon, and guessing it from a timer would be the
+      // "cause chosen by resemblance" this project keeps paying for.
+      if (outcome === "timed-out") void peerReachableByAddress(ask.to).then(settle).catch(() => settle(null));
+      else settle(null);
+    },
+    peerStillReachable: () => true,
+  });
+
+  function federatedAskDeadlineMs(): number {
+    const configured = Number.parseInt(process.env.GENTLE_INTERCOM_FEDERATED_ASK_DEADLINE_MS ?? "", 10);
+    // Ten minutes, the same as a local ask, and configurable. Never optional: an ask in flight is
+    // lost on a restart of either side, and without a deadline the sender waits for something gone.
+    return Number.isSafeInteger(configured) && configured > 0 ? configured : 10 * 60 * 1000;
+  }
+
+  async function peerReachableByAddress(address: string): Promise<boolean | null> {
+    const target = parseFederatedTarget(address);
+    if (!target) return null;
+    try {
+      const rows = await createCompanionDeps(companionAdminUrl()).listPeers();
+      const row = rows.find((entry) => entry.fingerprint.startsWith(target.peerPrefix));
+      if (!row) return null;
+      return row.fetch === "answered" && row.sessions != null;
+    } catch {
+      return null;
+    }
+  }
+
   let replyWaiter: {
     from: string;
     replyTo: string;
@@ -2597,6 +2649,11 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     //   ask= pending here      -> this is the answer: complete the wait
     //   ask= not pending       -> a message citing a closed thread, and it is said
     //   no ask=                -> a new message with no thread
+    // A federated answer settles the wait that was registered before its question left, and it is
+    // not a question of its own: registering it as pending would invite a reply to an answer.
+    if (parsed.replyTo && federatedAsks.answered(parsed.replyTo)) {
+      return { action: "continue" as const };
+    }
     const arrival = classifyFederatedArrival(parsed.replyTo, (id) => replyWaiter?.replyTo === id);
     if (arrival === "answer" && parsed.replyTo && replyWaiter) {
       replyWaiter.resolve({
@@ -3324,9 +3381,34 @@ Usage:
           }
 
           if (to?.includes("@")) {
+            // A federated ask does not wait, and saying so was never the point: the point is that the
+            // answer arrives as its own message carrying the correlation id. Registering the wait
+            // BEFORE the send is deliberate -- a fast answer must not arrive before the wait exists.
+            const federatedAsk = parseFederatedTarget(to);
+            if (!federatedAsk) {
+              return {
+                content: [{ type: "text", text: `"${to}" is not a federated address: <sessionId>@fed:<fingerprint>` }],
+                details: { error: true },
+              };
+            }
+            const askId = `fed-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+            federatedAsks.register({ id: askId, to, sentAt: Date.now() });
+            const sent = await sendFederated(
+              federatedAsk,
+              message,
+              createCompanionDeps(companionAdminUrl()),
+              federatedSendOptions(askId, connectedClient.sessionId),
+            );
+            if (!sent.delivered) {
+              federatedAsks.refused(askId);
+              return {
+                content: [{ type: "text", text: `Federated ask refused (${sent.refusal.kind}): ${sent.refusal.because}` }],
+                details: { error: true, federated: true },
+              };
+            }
             return {
-              content: [{ type: "text", text: `Cross-machine ask is not supported. Use send to ${to}; the peer's answer arrives as a new message.` }],
-              details: { error: true },
+                content: [{ type: "text", text: `Asked ${to} at level "${sent.level}" with correlation ${askId}. This does not wait: the answer arrives as a separate message, and the wait closes by itself if none arrives.` }],
+                details: { federated: true, askId },
             };
           }
 
