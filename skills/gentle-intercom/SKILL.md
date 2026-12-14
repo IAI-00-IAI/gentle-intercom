@@ -69,6 +69,8 @@ intercom({ action: "reply", message, to? })        # answers an ask; `to` picks 
 - **One ask at a time.** A second `ask` while one waits fails with "Already waiting for a reply"; use `send`.
 - **Ask timeout** is 10 minutes by default (`PI_INTERCOM_ASK_TIMEOUT_MS`). For longer work, `send` the task and `ask` only at decision points.
 - **Reply** in the turn the ask arrived with just `message`. Later, or when several asks wait, run `pending` and pass `to` (or `replyTo` with the message id).
+- **`replyTo` is supported across the federation, and it is the only way to match an answer when more than one ask waits.** It travels as `ask=` in the prefix, and the sender's wait closes on it. Measured 2026-12-14: an ask left one machine and came back with its own id.
+- **Answering without `replyTo` while several asks wait is ambiguous by design, not by limitation:** the sender has no way to match the answer, and the question you think you are closing stays open. If you cannot pass it, say so **before** answering, not after.
 - **`send` can answer.** When exactly one unanswered ask from the target is waiting on you, `send` goes out as the reply to it.
 - **Late replies** after the ask closed arrive as a plain message marked late and don't end the asker's wait.
 
