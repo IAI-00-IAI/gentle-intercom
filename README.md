@@ -69,26 +69,38 @@ Each pi session that has `gentle-intercom` loaded and enabled connects to a tiny
 **Not on npm yet.** It is published as a repository; the registry is a separate decision and has
 not been taken. Two ways in, and one rule that keeps both of them from ageing badly.
 
-**Into a Pi / gentle-shell agent** — the extension and its skill, where the shell looks for them:
+**Into a gentle-shell agent** — the extension and its skill, where the shell looks for them:
 
 ```bash
-pi install git:github.com/IAI-00-IAI/gentle-intercom
+gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.3
 ```
 
-`gentle-shell` provides `pi`, so this is the same command inside the shell. It adds the package to
-`settings.json`; the skill arrives as `skills/gentle-intercom/SKILL.md`.
+`gentle-shell` forwards `install` to `pi install`, so `pi install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.3`
+is the same command from a plain Pi. It adds the package to `settings.json`; the skill arrives as
+`skills/gentle-intercom/SKILL.md`.
 
 **Into a project's own dependencies** — for a tree that vendors it:
 
 ```bash
-npm install github:IAI-00-IAI/gentle-intercom#<tag>
+npm install github:IAI-00-IAI/gentle-intercom#v0.20.3
 ```
 
-**The rule: use the highest published tag, and read it from the repository, not from this file.**
+**Two grammars, and they are not interchangeable:** `git:host/path@ref` for the Pi installer,
+`host/path#ref` for npm. **The npm form given to the installer is a spec error, not a package.**
 
-```bash
-git ls-remote --tags https://github.com/IAI-00-IAI/gentle-intercom | tail -5
+**Without a reference** — `gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom` — follows
+the default branch's tip. That is fine for following the project and wrong here:
+
 ```
+without a reference   the tip of the branch: latest, reproducible only on the day you install
+with a tag            reproducible, and updating is an act rather than an effect
+for this package      pin the tag, because the other end must be at the same minimum version
+```
+
+**A range and a branch are the same class: both let the code change without anyone deciding.**
+Measured 2026-12-11: `"pi-intercom": "^0.19.0"` froze an old copy and the fault took days to appear.
+Here it is sharper: correlation needs **both** ends at 0.20.3 or newer, so two machines can each
+be at "the latest" and still disagree — and neither can see why the ask fails.
 
 **A version written into a document goes stale by design, and this one did: it said `v0.20.0` while
 `v0.20.3` was out, and copying it installed a build without the return address, without the skill

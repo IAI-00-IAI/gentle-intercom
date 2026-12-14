@@ -47,26 +47,39 @@ conserva sin modificar en [LICENSE-MIT](./LICENSE-MIT).
 **Todavía no está en npm.** Está publicado como repositorio; el registro es una decisión aparte y
 no se ha tomado. Dos caminos, y una regla que evita que los dos envejezcan mal.
 
-**Dentro de un agente de Pi o de gentle-shell** — la extensión y su skill, donde el shell las busca:
+**Dentro de un agente de gentle-shell** — la extensión y su skill, donde el shell las busca:
 
 ```bash
-pi install git:github.com/IAI-00-IAI/gentle-intercom
+gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.3
 ```
 
-`gentle-shell` trae `pi`, así que es el mismo comando dentro del shell. Añade el paquete a
-`settings.json`; el skill llega como `skills/gentle-intercom/SKILL.md`.
+`gentle-shell` reenvía `install` a `pi install`, así que desde un Pi sin shell es el mismo comando.
+Añade el paquete a `settings.json`; el skill llega como `skills/gentle-intercom/SKILL.md`.
 
 **En las dependencias de un proyecto** — para un árbol que lo incorpore:
 
 ```bash
-npm install github:IAI-00-IAI/gentle-intercom#<etiqueta>
+npm install github:IAI-00-IAI/gentle-intercom#v0.20.3
 ```
 
-**La regla: usa la etiqueta publicada más alta, y léela del repositorio, no de este fichero.**
+**Dos gramáticas, y no son intercambiables:** `git:host/ruta@ref` para el instalador de Pi,
+`host/ruta#ref` para npm. **La forma de npm pasada al instalador es un error de especificación, no
+un paquete.**
 
-```bash
-git ls-remote --tags https://github.com/IAI-00-IAI/gentle-intercom | tail -5
+**Sin referencia** — `gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom` — sigue la
+punta de la rama por defecto. Vale para seguir el proyecto y aquí no:
+
 ```
+sin referencia   la punta de la rama: lo último, reproducible sólo el día que instalas
+con etiqueta     reproducible, y actualizar es un acto y no un efecto
+para este paquete  fija la etiqueta, porque el otro extremo tiene que estar en la misma versión mínima
+```
+
+**Un rango y una rama son la misma clase: los dos dejan que el código cambie sin que nadie lo
+decida.** Medido el 2026-12-11: `"pi-intercom": "^0.19.0"` congeló una copia vieja y el defecto tardó
+días en aparecer. Aquí es más agudo: la correlación necesita **las dos** puntas en 0.20.3 o
+superior, así que dos máquinas pueden estar cada una en «lo último» y aun así no coincidir — y
+ninguna puede ver por qué falla el `ask`.
 
 **Una versión escrita dentro de un documento caduca por diseño, y ésta caducó: decía `v0.20.0`
 cuando ya estaba la `v0.20.3`, y copiarla instalaba una build sin la dirección de vuelta, sin el
