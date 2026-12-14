@@ -35,7 +35,32 @@ intercom({ action: "reply", message, to? })        # answers an ask; `to` picks 
 ## Targeting
 
 - `to` plus `cwd` uses the directory as a guard.
-- `name@machine` or `<session-id>@machine` reaches a session on another machine: a saved Herdr machine, or any host `ssh machine` reaches without a prompt. Only `send` and `handover` work across machines: no `ask`, `replyTo`, attachments or `cwd`.
+- **Two ways to reach another machine, and they are not interchangeable.**
+  - `<session-id>@fed:<fingerprint>` is the **federation**: the peer is paired in
+    gentle-companion. Use this when the peer is in `list` as a `peer@fed:` entry. It needs no
+    SSH, and it is the only form that carries a return address.
+  - `name@machine` or `<session-id>@machine` is **SSH**: a saved Herdr machine, or any host
+    `ssh machine` reaches without a prompt. It needs the relay command on the far side.
+  - If both would work, prefer `@fed:`. SSH needs a login; the federation needs a pairing, and
+    a message over it can be answered.
+- **What crosses a federated address:**
+  ```
+  text           yes
+  replyTo        yes -- it travels as ask= in the prefix, and the receiver can answer it
+  fromSession    yes -- the return address, so the peer can reply at all
+  ask            no  -- a federated ask is refused; the answer arrives as a separate message
+  attachments    no
+  cwd            no
+  supersedes     no
+  retryOf        no
+  noWake         no
+  ```
+- **The answer is not a return value.** A federated `send` does not wait. If the peer answers,
+  it arrives as a new message in this session, with its own id — not as the result of your call.
+  Do not poll for it, and do not assume silence means it was not delivered.
+- **A federated message that arrives without a return address cannot be answered.** The tool says
+  so when it happens; say it to the human rather than trying an SSH address guessed from the
+  machine name.
 - Address sessions by name or id. Herdr pane ids in `list` show location only.
 
 ## Asking and replying
