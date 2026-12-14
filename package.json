@@ -1,7 +1,7 @@
 {
   "name": "gentle-intercom",
-  "version": "0.19.0",
-  "license": "MIT",
+  "version": "0.20.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "main": "index.ts",
   "bin": {
@@ -29,7 +29,11 @@
     "reply-tracker.ts",
     "broker/**/*.ts",
     "ui/**/*.ts",
-    "skills/**/*"
+    "skills/**/*",
+    "!broker/**/*.test.ts",
+    "!ui/**/*.test.ts",
+    "!**/*.test.ts",
+    "LICENSE-MIT"
   ],
   "scripts": {
     "test": "tsx --test handover.test.ts herdr-location.test.ts cross-machine-envelope.test.ts cross-machine-discovery.test.ts cross-machine-transport.test.ts cross-machine-integration.test.ts cli.test.ts broker/cross-machine-provenance.test.ts broker/client.test.ts broker/client-liveness.test.ts broker/extension.test.ts broker/framing.test.ts broker/paths.test.ts broker/runtime-claim.test.ts broker/spawn.test.ts config.test.ts tool-exposure.test.ts cwd.test.ts format-context.test.ts project-agent.test.ts reply-tracker.test.ts intercom.integration.test.ts human-priority.pi.test.ts test/inline-message.test.ts test/overlay-width.test.ts test/handover-picker.test.ts"
@@ -70,5 +74,13 @@
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
+  },
+  "description": "Federated agent-to-agent channel for Pi sessions: send, ask and reply across machines, with the broker, the CLI and the roster.",
+  "engines": {
+    "node": ">=20.6.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/IAI-00-IAI/gentle-intercom"
   }
 }

@@ -28,8 +28,17 @@ Each pi session that has `gentle-intercom` loaded and enabled connects to a tiny
 
 ## Install
 
-**This is our own build, not an npm package.** It is not published; it is cloned from
-Forgejo and installed from the working tree.
+**This is our own build, not an npm package.** It is not published to npm; it is cloned and
+installed from the working tree.
+
+**Licence: AGPL-3.0.** This is strong copyleft, and some organisations cannot adopt an AGPL
+dependency; if that matters to you, it matters before you install, not after. The package
+derives from `pi-intercom` by Nico Bailon under MIT, and that notice is kept in `LICENSE-MIT`.
+
+**Federation needs this package on every machine that takes part in the agent channel.** The
+transport itself is server-to-server and does not, but a message received without this package
+is text an agent cannot answer or correlate. A version older than 0.20.0 delivers and does not
+correlate.
 
 ```bash
 git clone https://github.com/IAI-00-IAI/gentle-intercom.git

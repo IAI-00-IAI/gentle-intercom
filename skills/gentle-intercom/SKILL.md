@@ -1,5 +1,5 @@
 ---
-name: pi-intercom
+name: gentle-intercom
 description: |
   Coordinate with other Pi sessions through the intercom tool: message, ask or
   hand over to a peer in this repo, another repo or another machine; answer asks
