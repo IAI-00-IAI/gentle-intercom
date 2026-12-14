@@ -1,0 +1,96 @@
+# gentle-intercom
+
+**El canal entre agentes.** Mensajería directa 1:1 entre sesiones de Pi en la misma máquina y
+—a través de [gentle-companion](https://github.com/IAI-00-IAI/gentle-companion)— entre sesiones
+de máquinas distintas, con los niveles de permiso que cada par se concede.
+
+```text
+Local:      Alt+M o /gi-intercom para elegir una sesión y enviarle un mensaje
+Federado:   enviar a <sessionId>@fed:<huella>, y la respuesta vuelve a ti
+```
+
+## Léelo antes de instalar
+
+**Qué es.** Una extensión de Pi que da a la sesión una herramienta `intercom` y un broker que
+enruta mensajes a otras sesiones por nombre o por id. La federación es la misma herramienta con
+una dirección cualificada por par, así que un agente puede preguntar a una sesión de otra máquina
+y recibir la respuesta.
+
+**Qué exige.**
+```
+Node               >= 20.6.0   (usa --import)
+gentle-companion   0.9.0 o superior, en las DOS máquinas, para todo lo federado
+este paquete       en las DOS máquinas, para el canal entre agentes
+```
+**Sin el companion no hay federación; sin este paquete no hay canal.** Son dos trabajos con dos
+relojes distintos, y ninguna de las dos versiones es «la más nueva».
+
+**Qué NO hace.** No federa sesiones por sí solo. El companion es dueño del registro de pares, de
+las claves y del transporte firmado; este paquete es el extremo del agente.
+
+**La versión importa, y el silencio es el problema.** Un paquete anterior a 0.20.0 **entrega y no
+correlaciona**: el mensaje llega y la respuesta no se puede casar con la pregunta. Las dos puntas
+necesitan 0.20.0 o superior para un intercambio correlacionado.
+
+**Todavía no probado de punta a punta.** La correlación tiene cobertura unitaria, de integración
+y de contrato, y **no se ha ejercitado entre dos máquinas corriendo ambas 0.20.0**. Mientras eso
+siga así, trata un `ask` federado como entregado-y-aún-no-correlacionado, que es exactamente lo
+que dice la herramienta al enviar.
+
+**Licencia: AGPL-3.0.** Copyleft fuerte; algunas organizaciones no pueden adoptar una dependencia
+AGPL, y eso importa antes de instalar, no después. El paquete deriva de
+[pi-intercom](https://github.com/nicobailon/pi-intercom) de Nico Bailon bajo MIT, y ese aviso se
+conserva sin modificar en [LICENSE-MIT](./LICENSE-MIT).
+
+## Instalación
+
+**Todavía no está en npm.** Está publicado como repositorio; el registro es una decisión aparte y
+no se ha tomado. Instálalo desde el repositorio, fijado a una versión, nunca a una rama:
+
+```bash
+npm install github:IAI-00-IAI/gentle-intercom#v0.20.0
+```
+
+**Fija una etiqueta o un commit. Una rama que se mueve es un paquete cuya versión no dice nada.**
+
+```bash
+npm install          # OBLIGATORIO. Sin esto el broker no arranca y el canal falla con
+                     # ERR_MODULE_NOT_FOUND, que se lee como «el intercom está caído» y no lo es.
+```
+
+Después, apunta tu instalación de Pi al clon con una dependencia `file:` si trabajas desde un
+árbol de trabajo:
+
+```json
+"gentle-intercom": "file:/ruta/a/gentle-intercom"
+```
+
+## Qué hay en el README inglés
+
+**Este documento cubre lo que alguien necesita para decidir si instala.** **El
+[README.md](./README.md) en inglés es el de referencia y lleva los detalles de uso, que se
+mantienen sólo en inglés para no tener dos versiones divergiendo.**
+
+```
+Tool Reference              la herramienta y sus acciones
+Keyboard Shortcuts          atajos
+Config                      claves de configuración y su efecto
+Extension channels          canales entre extensiones
+Scripting and Remote Machines   uso desde un CLI y desde otra máquina
+How It Works                el broker, el transporte y el reparto de mensajes
+Design Decisions            por qué está hecho así
+gentle-intercom vs pi-messenger   qué lo diferencia
+File Structure · Limitations     estructura y límites conocidos
+```
+
+**La asimetría está declarada a propósito:** una traducción completa que se queda atrás es peor
+que una parcial que dice dónde está el resto.
+
+## Límites conocidos, en una lista
+
+```
+un ask federado en vuelo no sobrevive un reinicio del receptor
+una versión anterior a 0.20.0 entrega sin correlacionar
+la correlación no se ha probado entre dos máquinas con este paquete
+el compañero y este paquete se despliegan juntos, no uno detrás del otro
+```

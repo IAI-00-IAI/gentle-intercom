@@ -4,11 +4,49 @@
 
 # gentle-intercom
 
-Direct 1:1 messaging between pi sessions on the same machine. Send context, findings, or requests from one session to another — whether you're driving the conversation or letting agents coordinate.
+**The channel between agents.** Direct 1:1 messaging between Pi sessions on the same machine,
+and — through [gentle-companion](https://github.com/IAI-00-IAI/gentle-companion) — between
+sessions on different machines, with the permission levels the peers grant each other.
 
 ```text
-User flow: press Alt+M or run /gi-intercom to pick a session and send a message
+Local:      press Alt+M or run /gi-intercom to pick a session and send a message
+Federated:  send to <sessionId>@fed:<fingerprint>, and the answer comes back to you
 ```
+
+## Read this first
+
+**What it is.** A Pi extension that gives a session an `intercom` tool and a broker that routes
+messages to other sessions by name or id. Federation is the same tool with a peer-qualified
+address, so an agent can ask a session on another machine and receive the answer.
+
+**What it needs.**
+```
+Node            >= 20.6.0   (it uses --import)
+gentle-companion  0.9.0 or newer, on both machines, for anything federated
+this package      on both machines, for the agent channel
+```
+**Without the companion there is no federation; without this package there is no channel.** The
+two are different jobs and different clocks, and neither version number is "the newer one".
+
+**What it does not do.** It does not federate sessions by itself. The companion owns the peer
+registry, the keys and the signed transport; this package is the agent's end of it.
+
+**Version matters, and silence is the problem.** A package older than 0.20.0 **delivers and does
+not correlate**: the message arrives, the answer cannot be matched to the question. Both ends
+need 0.20.0 or newer for a correlated exchange.
+
+**Not yet proven end to end.** The correlation has unit, integration and contract coverage, and
+has not been exercised between two machines both running 0.20.0. Until it is, treat a federated
+`ask` as delivered-and-not-yet-correlated, which is exactly what the tool says when it sends.
+
+**Licence: AGPL-3.0.** Strong copyleft; some organisations cannot adopt an AGPL dependency, and
+that matters before installing rather than after. The package derives from
+[pi-intercom](https://github.com/nicobailon/pi-intercom) by Nico Bailon under MIT, and that
+notice is kept unmodified in [LICENSE-MIT](./LICENSE-MIT).
+
+**En castellano:** [README_es-ES.md](./README_es-ES.md) cubre lo necesario para decidir e
+instalar. Las secciones de uso por debajo se mantienen en inglés, y esa asimetría está dicha en
+los dos ficheros en lugar de dejada a la deriva.
 
 ## Why
 
@@ -28,8 +66,14 @@ Each pi session that has `gentle-intercom` loaded and enabled connects to a tiny
 
 ## Install
 
-**This is our own build, not an npm package.** It is not published to npm; it is cloned and
-installed from the working tree.
+**Not on npm yet.** It is published as a repository; the registry is a separate decision and has
+not been taken. Install from the repository, pinned to a version, never to a branch:
+
+```bash
+npm install github:IAI-00-IAI/gentle-intercom#v0.20.0
+```
+
+**Pin a tag or a commit. A moving branch is a package whose version says nothing.**
 
 **Licence: AGPL-3.0.** This is strong copyleft, and some organisations cannot adopt an AGPL
 dependency; if that matters to you, it matters before you install, not after. The package
@@ -668,7 +712,7 @@ For native cross-machine `send`, address the session as `reviewer@workstation` (
 
 The relay carries structured SSH-asserted origin metadata. Incoming headers render `From worker@laptop · unverified cross-machine` and provide a new-message `send` hint to that address. This identity is not cryptographically verified: anyone with SSH access that can invoke the relay can claim it. Cross-machine `ask`, `replyTo`, attachments, supersede, retry, `noWake`, cwd/project-pane routing, and lifecycle actions are not supported in v1.
 
-Discovery and delivery are bounded by five-second and fifteen-second timeouts respectively. Remote hosts must provide a compatible `pi-intercom relay` command. Non-interactive SSH often has a minimal `PATH`; set the trusted global `crossMachine.remoteCommand` to an absolute command when needed. Unknown relay versions and non-JSON responses produce an upgrade error.
+Discovery and delivery are bounded by five-second and fifteen-second timeouts respectively. Remote hosts must provide a compatible `gentle-intercom relay` command (any 0.20.0 or newer; older builds answer as an unknown relay version). Non-interactive SSH often has a minimal `PATH`; set the trusted global `crossMachine.remoteCommand` to an absolute command when needed. Unknown relay versions and non-JSON responses produce an upgrade error.
 
 ## How It Works
 
@@ -723,7 +767,7 @@ Supported `config.json` keys include `stableId` for restart-stable addressing, `
 
 ## Design Decisions
 
-**Local IPC instead of TCP.** Same-machine only by design. `pi-intercom` uses Unix sockets on macOS/Linux and a named pipe on Windows, which keeps setup simple and avoids port management. Windows TCP is available only as an explicit escape hatch with `PI_INTERCOM_TRANSPORT=tcp` (or `PI_INTERCOM_TCP=1`) for environments where named pipes are blocked. In that mode the broker binds a dynamic `127.0.0.1` port, records the endpoint plus a local secret under the intercom state dir, and requires that secret before health or registration succeeds. Health replies do not echo the secret, so a random localhost process cannot discover it through the broker protocol.
+**Local IPC instead of TCP.** Same-machine by default. `gentle-intercom` uses Unix sockets on macOS/Linux and a named pipe on Windows, which keeps setup simple and avoids port management. Windows TCP is available only as an explicit escape hatch with `PI_INTERCOM_TRANSPORT=tcp` (or `PI_INTERCOM_TCP=1`) for environments where named pipes are blocked. In that mode the broker binds a dynamic `127.0.0.1` port, records the endpoint plus a local secret under the intercom state dir, and requires that secret before health or registration succeeds. Health replies do not echo the secret, so a random localhost process cannot discover it through the broker protocol.
 
 **Auto-spawn with file lock.** The broker starts on first connection and exits 5 seconds after the last session disconnects. If its mailbox still holds messages, it stays running until they are delivered or expire. There is no daemon to manage. A spawn lock file, keyed by PID and timestamp, prevents duplicate brokers when multiple sessions start at once.
 
