@@ -19,8 +19,20 @@ export interface FederatedOrigin {
   label: string;
   /** Eight hex of the signing fingerprint: what the guard verified. An address, not an identity. */
   fingerprintPrefix: string;
-  /** The session id on the peer, which is what a reply must route back to. */
-  sessionId: string;
+  /**
+   * The session that sent it, when the daemon carried one. This is the only field a reply can
+   * route back to; without it there is no return address and a reply must say so.
+   */
+  replySessionId?: string;
+  /**
+   * The session on the peer this message was DELIVERED to, not the one that sent it.
+   *
+   * Measured 2026-12-14 in the field: the prefix says `session=<destination>`, and a reader
+   * that treats it as the origin answers itself. NEW2 tried `reply` and got back
+   * "the peer lists no session with id or alias 01a27259..." where that id was its own
+   * session. The name says `destination` so nobody repeats the mistake.
+   */
+  destinationSessionId: string;
 }
 
 export interface FederatedInbound {
@@ -75,16 +87,26 @@ export function parseFederatedPrefix(text: string): FederatedInbound | null {
   const label = originMatch[1]!;
   const fingerprintPrefix = originMatch[2]!.toLowerCase();
 
-  let sessionId: string | undefined;
+  let destinationSessionId: string | undefined;
+  let replySessionId: string | undefined;
   let replyTo: string | undefined;
   for (const field of tokens.slice(originAt + 1)) {
     if (field.startsWith("session=")) {
       // Exactly one, and its value carries no spaces: it is a token, so a value that would
       // have had one arrives split and is refused here rather than joined back by guesswork.
-      if (sessionId !== undefined) return null;
+      if (destinationSessionId !== undefined) return null;
       const value = field.slice("session=".length);
       if (value.length === 0) return null;
-      sessionId = value;
+      destinationSessionId = value;
+      continue;
+    }
+    if (field.startsWith("from_session=")) {
+      // The return address. Present only when the sending daemon carried it; absent is not
+      // the same as unknown, and a reader that invents one answers the wrong session.
+      if (replySessionId !== undefined) return null;
+      const value = field.slice("from_session=".length);
+      if (value.length === 0) return null;
+      replySessionId = value;
       continue;
     }
     if (field.startsWith("ask=")) {
@@ -101,10 +123,10 @@ export function parseFederatedPrefix(text: string): FederatedInbound | null {
     return null;
   }
 
-  if (sessionId === undefined) return null;
+  if (destinationSessionId === undefined) return null;
 
   return {
-    origin: { label, fingerprintPrefix, sessionId },
+    origin: { label, fingerprintPrefix, destinationSessionId, ...(replySessionId ? { replySessionId } : {}) },
     ...(replyTo ? { replyTo } : {}),
     body: text.slice(match[0].length),
   };

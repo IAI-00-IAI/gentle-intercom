@@ -2613,10 +2613,23 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         `a federated answer arrived for a question that is no longer pending here (from ${parsed.origin.label})`,
       );
     }
+    if (!parsed.origin.replySessionId) {
+      // No return address. Today this is every federated message: the prefix carries the
+      // destination, not the sender, and answering the destination means answering yourself
+      // (measured 2026-12-14: NEW2 replied and got "the peer lists no session with id or alias
+      // 01a27259..." -- its own session). Registering it as answerable would be a promise the
+      // transport cannot keep, so it says what it is.
+      emitMessageReceipt(
+        parsed.replyTo ?? `federated-${Date.now().toString(36)}`,
+        "acknowledged",
+        `a federated message from ${parsed.origin.label} carries no return address; it can be read and not answered`,
+      );
+      return { action: "continue" as const };
+    }
     const messageId = parsed.replyTo ?? `federated-${Date.now().toString(36)}`;
     replyTracker.recordIncomingMessage(
       {
-        id: `${parsed.origin.sessionId}@fed:${parsed.origin.fingerprintPrefix}`,
+        id: `${parsed.origin.replySessionId}@fed:${parsed.origin.fingerprintPrefix}`,
         name: parsed.origin.label,
         cwd: "",
         model: "",

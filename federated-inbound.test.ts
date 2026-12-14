@@ -20,7 +20,7 @@ test("parses the prefix the daemon writes today", () => {
   assert.deepEqual(parsed.origin, {
     label: "ricardoHP",
     fingerprintPrefix: "d3b92f19",
-    sessionId: "01a25da3-49bd-70af-9fde-e28faa39e5cf",
+    destinationSessionId: "01a25da3-49bd-70af-9fde-e28faa39e5cf",
   });
   // Absent stays absent. A correlation invented here would join an answer to somebody
   // else's question, and nothing downstream could tell.
@@ -98,7 +98,7 @@ test("the parser does not depend on where ask= sits", () => {
     const parsed = parseFederatedPrefix(text);
     assert.ok(parsed, `must read ask= wherever the companion puts it: ${text}`);
     assert.equal(parsed.replyTo, "abc123");
-    assert.equal(parsed.origin.sessionId, "s1");
+    assert.equal(parsed.origin.destinationSessionId, "s1");
     assert.equal(parsed.body, "x");
   }
 });
@@ -110,7 +110,7 @@ test("a peer label with a space stays one label, because it is the owner's name"
   assert.equal(parsed.origin.label, "mi peer");
   assert.equal(parsed.origin.fingerprintPrefix, "d3b92f19");
   assert.equal(parsed.replyTo, "abc");
-  assert.equal(parsed.origin.sessionId, "s1");
+  assert.equal(parsed.origin.destinationSessionId, "s1");
 });
 
 test("ask= present without a valid id is a malformed prefix, not an absent ask", () => {
@@ -150,7 +150,7 @@ test("the sanitised label arrives with ? where a bracket was, and is read as one
   assert.ok(parsed);
   assert.equal(parsed.origin.label, "mi?peer");
   assert.equal(parsed.replyTo, "abc");
-  assert.equal(parsed.origin.sessionId, "s1");
+  assert.equal(parsed.origin.destinationSessionId, "s1");
 });
 
 test("a bracket inside what should be the origin cannot open a second one", () => {
@@ -172,4 +172,30 @@ test("an arriving message is classified by whether its id is pending here", () =
   // "closed-thread" for anything, which is the honest reading of "I am not waiting for this".
   assert.equal(classifyFederatedArrival("abc123", () => false), "closed-thread");
   assert.equal(classifyFederatedArrival(undefined, () => false), "new-message");
+});
+
+test("the session= field is the destination, and a reply must not use it", () => {
+  // Field evidence, 2026-12-14: NEW2 replied and the module answered
+  //   "the peer lists no session with id or alias 01a27259-..." -- its own session.
+  // Because it read `session=` as the origin. The parser names it `destinationSessionId`
+  // and leaves `replySessionId` absent, so nothing can route a reply to the destination.
+  const parsed = parseFederatedPrefix(
+    "[federated from ricardoPC@6f6285b6 ask=abc123 session=01a25da3-49bd-70af-9fde-e28faa39e5cf] hola",
+  );
+  assert.ok(parsed);
+  assert.equal(parsed.origin.destinationSessionId, "01a25da3-49bd-70af-9fde-e28faa39e5cf");
+  assert.equal(parsed.origin.replySessionId, undefined, "absent stays absent: there is no return address");
+  assert.ok(!("replySessionId" in parsed.origin));
+});
+
+test("a return address is read only when the sending daemon carried one", () => {
+  const parsed = parseFederatedPrefix(
+    "[federated from ricardoPC@6f6285b6 ask=abc123 from_session=01a27259-55a5-73ee-9866-ad17b0df5aed session=01a25da3-49bd-70af-9fde-e28faa39e5cf] hola",
+  );
+  assert.ok(parsed);
+  assert.equal(parsed.origin.replySessionId, "01a27259-55a5-73ee-9866-ad17b0df5aed");
+  assert.equal(parsed.origin.destinationSessionId, "01a25da3-49bd-70af-9fde-e28faa39e5cf");
+  // They are different fields because they mean different things, and swapping them answers
+  // the sender's own session.
+  assert.notEqual(parsed.origin.replySessionId, parsed.origin.destinationSessionId);
 });

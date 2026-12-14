@@ -6790,7 +6790,9 @@ test("a federated prompt is registered so the agent can answer it back through t
   piIntercomExtension(harness.pi as never);
   await harness.emitLifecycle("session_start");
   try {
-    const text = "[federated from ricardoPC@6f6285b6 ask=abc123 session=01a25da3-49bd-70af-9fde-e28faa39e5cf] hola";
+    // With a return address it becomes answerable; without one it is readable and not
+    // answerable, which is what the prefix carries today (see the test below).
+    const text = "[federated from ricardoPC@6f6285b6 ask=abc123 from_session=01a27259-55a5-73ee-9866-ad17b0df5aed session=01a25da3-49bd-70af-9fde-e28faa39e5cf] hola";
     await harness.emitLifecycle("input", { text, source: "rpc" });
 
     const tool = harness.tools.find((entry) => entry.name === "intercom")!;
@@ -6807,6 +6809,9 @@ test("a federated prompt is registered so the agent can answer it back through t
     // peer to reach. Either refusal is fine, an "unknown ask" is not.
     assert.doesNotMatch(out, /no pending|not found|Unknown/i, `the federated entrant was not registered: ${out}`);
     assert.match(out, /Federated reply refused|over the federation/, out);
+    // And the route it took is the sender, not the destination: answering the destination is
+    // answering yourself, which is what the field evidence showed on 2026-12-14.
+    assert.doesNotMatch(out, /01a25da3/, `replied to the destination instead of the sender: ${out}`);
   } finally {
     await harness.emitLifecycle("session_shutdown");
   }
