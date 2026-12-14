@@ -44,7 +44,7 @@ import { currentHerdrHost, openProjectPane, resolveTargetInCwd, waitForProjectSe
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { companionAdminUrl, createCompanionDeps, parseFederatedTarget, sendFederated } from "./federated-transport.ts";
-import { claimsFederated, parseFederatedPrefix } from "./federated-inbound.ts";
+import { claimsFederated, classifyFederatedArrival, parseFederatedPrefix } from "./federated-inbound.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
 import { formatHandoverMessage, generateHandoverBody, readGitState } from "./handover.ts";
 import { isIdleWakePending, releaseIdleWake, reserveIdleWake } from "./idle-wake.ts";
@@ -2580,6 +2580,32 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       // between "nobody wrote to you" and "somebody did, in a form I cannot vouch for".
       emitMessageReceipt("federated-malformed", "acknowledged", "a federated prefix arrived that could not be parsed");
       return { action: "continue" as const };
+    }
+    // The return half is the other branch of the same handler, because the answer travels the
+    // same way: a federated prompt with the prefix, carrying the correlation id it answers.
+    // What is missing is not transport, it is looking at the id.
+    //
+    //   ask= pending here      -> this is the answer: complete the wait
+    //   ask= not pending       -> a message citing a closed thread, and it is said
+    //   no ask=                -> a new message with no thread
+    const arrival = classifyFederatedArrival(parsed.replyTo, (id) => replyWaiter?.replyTo === id);
+    if (arrival === "answer" && parsed.replyTo && replyWaiter) {
+      replyWaiter.resolve({
+        id: `federated-${Date.now().toString(36)}`,
+        timestamp: Date.now(),
+        content: { text: parsed.body },
+        replyTo: parsed.replyTo,
+      });
+      return { action: "continue" as const };
+    }
+    if (arrival === "closed-thread" && parsed.replyTo) {
+      // Not a timeout and not silence: the thread it names is closed on this side, and the
+      // sender cannot know that. Saying it is the same rule as everywhere else tonight.
+      emitMessageReceipt(
+        parsed.replyTo,
+        "acknowledged",
+        `a federated answer arrived for a question that is no longer pending here (from ${parsed.origin.label})`,
+      );
     }
     const messageId = parsed.replyTo ?? `federated-${Date.now().toString(36)}`;
     replyTracker.recordIncomingMessage(

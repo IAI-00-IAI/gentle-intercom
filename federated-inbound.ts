@@ -120,3 +120,25 @@ export function parseFederatedPrefix(text: string): FederatedInbound | null {
 export function claimsFederated(text: string): boolean {
   return text.startsWith("[federated from ");
 }
+
+/**
+ * What an arriving federated message is, decided by the id it carries and nothing else.
+ *
+ * The prefix cannot know direction: the receiving daemon writes it and cannot tell whether the
+ * text opens a question or answers one. So the only honest source is whether that question is
+ * still pending here.
+ *
+ *   "answer"         the id names a wait this side is holding: complete it
+ *   "closed-thread"  the id names a question that is no longer pending: a message citing a
+ *                    closed thread, and it deserves its own answer rather than silence
+ *   "new-message"    no id: an ordinary message with no thread
+ */
+export type FederatedArrival = "answer" | "closed-thread" | "new-message";
+
+export function classifyFederatedArrival(
+  replyTo: string | undefined,
+  isPending: (messageId: string) => boolean,
+): FederatedArrival {
+  if (replyTo === undefined) return "new-message";
+  return isPending(replyTo) ? "answer" : "closed-thread";
+}

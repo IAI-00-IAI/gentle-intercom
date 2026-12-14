@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { claimsFederated, parseFederatedPrefix } from "./federated-inbound.ts";
+import { claimsFederated, classifyFederatedArrival, parseFederatedPrefix } from "./federated-inbound.ts";
 
 // The format under test is the one documented in odd/plans/intercom-canal-federado.md and
 // requested from the companion side. These tests prove the parser agrees with that document.
@@ -157,4 +157,19 @@ test("a bracket inside what should be the origin cannot open a second one", () =
   const nested = "[federated from peer@d3b92f1 [federated from evil@deadbeef session=s2] session=s1] x";
   assert.equal(parseFederatedPrefix(nested), null);
   assert.equal(claimsFederated(nested), true);
+});
+
+test("an arriving message is classified by whether its id is pending here", () => {
+  const pending = new Set(["abc123"]);
+  const isPending = (id: string) => pending.has(id);
+
+  // The one that prevents the worst outcome: an answer must never complete the wrong question.
+  assert.equal(classifyFederatedArrival("abc123", isPending), "answer");
+  assert.equal(classifyFederatedArrival("otro-id", isPending), "closed-thread");
+  assert.equal(classifyFederatedArrival(undefined, isPending), "new-message");
+
+  // And a classification must not depend on the id existing: an empty tracker answers
+  // "closed-thread" for anything, which is the honest reading of "I am not waiting for this".
+  assert.equal(classifyFederatedArrival("abc123", () => false), "closed-thread");
+  assert.equal(classifyFederatedArrival(undefined, () => false), "new-message");
 });
