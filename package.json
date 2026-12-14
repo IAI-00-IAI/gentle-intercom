@@ -1,6 +1,6 @@
 {
   "name": "gentle-intercom",
-  "version": "0.20.1",
+  "version": "0.20.2",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "index.ts",
@@ -82,6 +82,6 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/IAI-00-IAI/gentle-intercom"
+    "url": "git+https://github.com/IAI-00-IAI/gentle-intercom.git"
   }
 }
