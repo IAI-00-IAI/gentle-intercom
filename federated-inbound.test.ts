@@ -199,3 +199,34 @@ test("a return address is read only when the sending daemon carried one", () => 
   // the sender's own session.
   assert.notEqual(parsed.origin.replySessionId, parsed.origin.destinationSessionId);
 });
+
+test("all four prefix forms parse in the same build, because the window has both emitters", () => {
+  // CODY, 2026-12-14: a sender that has not updated yet emits forms 1 and 2; one that has
+  // emits 3 and 4. If this build accepted only the new ones, a message from an old sender
+  // would arrive as malformed -- losing the message, which is worse than losing the
+  // correlation.
+  const forms = [
+    "[federated from X@6f6285b6 session=s1] viejo sin ask",
+    "[federated from X@6f6285b6 ask=a1 session=s1] viejo con ask",
+    "[federated from X@6f6285b6 from_session=o1 session=s1] nuevo sin ask",
+    "[federated from X@6f6285b6 ask=a1 from_session=o1 session=s1] nuevo con ask",
+    // The one ORQ added, and it is the one that proves the parser is by token: a reader
+    // anchored to a slot reads `session=work ask=abc` as an id and breaks silently.
+    "[federated from X@6f6285b6 from_session=o1 ask=a1 session=s1] nuevo, orden invertido",
+  ];
+  for (const text of forms) {
+    const parsed = parseFederatedPrefix(text);
+    assert.ok(parsed, `must parse: ${text}`);
+    assert.equal(parsed.origin.destinationSessionId, "s1");
+  }
+  const [, oldNoAsk, oldAsk, newNoAsk, newAsk, inverted] = [null, ...forms.map((f) => parseFederatedPrefix(f))];
+  assert.equal(oldNoAsk?.origin.replySessionId, undefined);
+  assert.equal(oldAsk?.replyTo, "a1");
+  assert.equal(oldAsk?.origin.replySessionId, undefined, "an old sender cannot supply a return address");
+  assert.equal(newNoAsk?.origin.replySessionId, "o1");
+  assert.equal(newAsk?.replyTo, "a1");
+  assert.equal(newAsk?.origin.replySessionId, "o1");
+  assert.equal(inverted?.replyTo, "a1", "the inverted order still finds ask=");
+  assert.equal(inverted?.origin.replySessionId, "o1", "and still finds the return address");
+  assert.equal(inverted?.origin.destinationSessionId, "s1");
+});

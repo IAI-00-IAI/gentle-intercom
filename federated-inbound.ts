@@ -105,7 +105,9 @@ export function parseFederatedPrefix(text: string): FederatedInbound | null {
       // the same as unknown, and a reader that invents one answers the wrong session.
       if (replySessionId !== undefined) return null;
       const value = field.slice("from_session=".length);
-      if (value.length === 0) return null;
+      // Same alphabet as `ask=`, fixed at the emitting end. Asserted here for the same reason:
+      // the far side of a network boundary is not a place to trust.
+      if (!ASK_ID.test(value)) return null;
       replySessionId = value;
       continue;
     }
