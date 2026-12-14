@@ -670,3 +670,47 @@ delante.**
 **Y lo que el intento sí dejó, que vale más que el test:** **`4a05a45` — el desenlace de un `ask`
 federado va también a la sesión, no sólo al recibo.** **Un `ask` que expiraba dejaba al agente
 esperando una respuesta ya declarada perdida.**
+
+### A12 · El cable, probado — y las dos lecciones que lo desbloquearon
+
+**Estado: `0.20.3`, etiqueta `v0.20.3` → `28ee73c`.** **La máquina de estados y el cable tienen
+tests. El campo del `ask` asíncrono sigue sin ejercitar hasta que Ricardo lo pruebe.**
+
+**Las tres aserciones, por el handler de verdad y contra un companion falso en un puerto efímero:**
+
+```
+el tool arma la espera y vuelve    -> dice «does not wait», devuelve su askId, y el cuerpo sale
+                                      con { text, replyTo, fromSession }
+el entrante con ese id             -> la espera se completa, UNA vez
+el entrante con OTRO id            -> no completa nada, por el cable y no sólo en la máquina
+```
+
+**La tercera es la que distingue un handler de una máquina de estados: prueba que el cruce no
+ocurre donde de verdad ocurriría.**
+
+### La aserción incompleta
+
+**La primera versión aseveraba `{ text, replyTo }` y el cuerpo lleva también `fromSession`.** **El
+test fallaba por mi expectativa, no por el cable.**
+
+**Y la lección es la contraria a la que parece:** **«una aserción incompleta no es una aserción
+prudente: es una que aprueba lo que no mira».** **Con sólo `replyTo` habría pasado sobre una build
+que se olvidó del origen — el defecto del mensaje inicial de esta misma mañana, aprobado por su
+propio test.**
+
+### Dos defectos que se tapaban
+
+**El test «no fallaba»: el proceso moría.** **Y eran dos capas:**
+
+```
+1  la aserción era incompleta            -> el test fallaba de verdad
+2  el proceso no salía (handles abiertos)-> el runner lo mataba ANTES de imprimir el resumen
+```
+
+**Por eso no había mensaje: no es que el fallo fuera mudo, es que nadie llegaba a leerlo.** **El
+`--test-force-exit` no arregló el test: permitió que el resumen se imprimiera.** **Distinguir «el
+test falla» de «el runner no llega a contarlo» es lo que costó dos intentos.**
+
+**Y la primera instrucción de A11 se cumplió al pie de la letra: leer el mensaje del runner antes
+de cualquier hipótesis.** **El `SIGKILL` que yo sospechaba no era la causa, y el primer intento —sin
+ningún `SIGKILL`— murió igual.**
