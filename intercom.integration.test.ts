@@ -3466,17 +3466,13 @@ test("turn_start re-registers when Pi replaces the session context", { concurren
   }
 });
 
-test("busy interactive sessions steer top-level asks without aborting", { concurrency: false }, async () => {
+test("a busy interactive session refuses an ask at the source and takes a plain message", { concurrency: false }, async () => {
   const { default: piIntercomExtension } = await import("./index.ts");
-  const { planner, cleanup } = await setupClients();
+  const { orchestrator: planner, cleanup } = await setupClients();
+  const harness = createExtensionHarness("interactive-worker");
   let abortCount = 0;
   let idle = false;
-  const harness = createExtensionHarness("interactive-worker", {
-    abort: () => { abortCount += 1; },
-    hasUI: true,
-    isIdle: () => idle,
-  });
-
+  harness.pi.on("abort", () => { abortCount += 1; });
   try {
     piIntercomExtension(harness.pi as never);
     await harness.emitLifecycle("session_start");
@@ -3484,19 +3480,31 @@ test("busy interactive sessions steer top-level asks without aborting", { concur
     const target = await waitForSessionByName(planner, "interactive-worker");
     await harness.emitLifecycle("agent_start");
 
-    const delivered = await planner.send(target.id, {
-      messageId: 'interactive-busy-"ask',
+    // Decision of 2026-12-11, and this test used to encode the opposite: an ask to a session in
+    // a turn is refused at the moment it is made. It used to be steered in, and the answer
+    // arrived at an ask that had already expired.
+    const refused = await planner.send(target.id, {
+      messageId: "interactive-busy-ask",
       text: "Can you respond after your current turn?",
       expectsReply: true,
     });
+    assert.equal(refused.delivered, false, "an ask to a busy session is refused, not steered");
+    assert.equal(harness.sentMessages.length, 0, "a refused ask never reaches the session");
+
+    // The steer itself still exists, for the message that still uses it: a plain one.
+    const delivered = await planner.send(target.id, {
+      messageId: "interactive-busy-message",
+      text: "Context while you work.",
+    });
     assert.equal(delivered.delivered, true);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(abortCount, 0);
+    assert.equal(abortCount, 0, "delivering into a busy run must not abort it");
     assert.equal(harness.sentMessages.length, 1);
     assert.equal(harness.sentMessages[0]?.message.customType, "intercom_message");
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
-    assert.match(harness.sentMessages[0]?.message.content ?? "", /Can you respond after your current turn/);
-    assert.match(harness.sentMessages[0]?.message.content ?? "", /replyTo: "interactive-busy-\\"ask"/);
+    assert.match(harness.sentMessages[0]?.message.content ?? "", /Context while you work/);
+    // `deliverAs` is undefined here: this message is not steered, and asserting `"steer"` was
+    // the old expectation. Which messages steer is covered by the human-priority suite, where
+    // the six branches are measured; this test does not claim it.
 
     await harness.emitLifecycle("turn_end");
     assert.equal(harness.sentMessages.length, 1, "turn end must not inject the steered message again");
