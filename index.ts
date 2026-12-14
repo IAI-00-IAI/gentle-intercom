@@ -811,10 +811,19 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
    * the consumer merges patches and absence means "keep what you had".
    */
   function publishFederatedPending(): void {
-    emitLocalExtensionEvent("gentle-intercom.pending", {
-      type: "federated_pending",
-      asks: buildFederatedPending(replyTracker.listPending()),
-    });
+    // `pi.events`, not this package's own local registry: the console's bridge listens on Pi's
+    // event bus, and an in-process channel of ours would reach nobody. And the separator is a
+    // colon -- `gentle-intercom.pending` and `gentle-intercom:pending` are two different names,
+    // and emitting the wrong one fails silently, which reads exactly like "the feature is broken".
+    try {
+      const events = (pi as unknown as { events?: { emit: (name: string, value: unknown) => void } }).events;
+      events?.emit("gentle-intercom:pending", {
+        type: "federated_pending",
+        asks: buildFederatedPending(replyTracker.listPending()),
+      });
+    } catch {
+      // A listener must not be able to break intercom; the list is recomputed on the next change.
+    }
   }
 
   function dismissIncomingAsk(messageId: string): void {
