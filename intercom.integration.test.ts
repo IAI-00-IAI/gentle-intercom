@@ -113,6 +113,18 @@ let setupEntries = 0;
 //
 // This reports it where it happens. It kills the leak too: a test that leaks a broker must fail
 // by its own name, and the tests after it must not be punished for it.
+afterEach(async (t) => {
+  // Which test leaves a broker answering? This prints the first one instead of inferring it
+  // from a wall a hundred tests later.
+  let state: string;
+  try {
+    state = await probeBrokerEndpoint(getBrokerConnectTarget());
+  } catch {
+    state = "absent";
+  }
+  if (state !== "absent") console.error(`IA:ALIVE-AFTER ${t?.name ?? "?"} -> ${state}`);
+});
+
 afterEach(() => {
   // The other half of the same wall. A test that leaves PI_CODING_AGENT_DIR pointing
   // somewhere else makes every later test resolve the owner's live directory, find the real
@@ -171,6 +183,25 @@ async function waitForExit(child: ChildProcess): Promise<void> {
   // is the condition assertNoLiveBroker actually tests.
   const deadline = Date.now() + 3000;
   while (Date.now() < deadline) {
+    let state: string;
+    try {
+      state = await probeBrokerEndpoint(getBrokerConnectTarget());
+    } catch {
+      state = "absent";
+    }
+    if (state === "absent") return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  // It is still answering after SIGTERM and three seconds. Either it ignored the signal or it
+  // is not the broker we killed; either way the next test would be refused, so escalate and
+  // say so: a SIGTERM that does not stop a broker is worth knowing about.
+  const claimPath = path.join(getIntercomDirPath(), "broker.pid");
+  const claimed = Number.parseInt(readFileSync(claimPath, "utf8").trim(), 10);
+  console.error(`IA:ESCALATE broker still answering after SIGTERM, claim pid=${claimed}`);
+  if (Number.isSafeInteger(claimed) && claimed > 0) {
+    try { process.kill(claimed, "SIGKILL"); } catch { /* already gone */ }
+  }
+  for (let i = 0; i < 100; i += 1) {
     let state: string;
     try {
       state = await probeBrokerEndpoint(getBrokerConnectTarget());
