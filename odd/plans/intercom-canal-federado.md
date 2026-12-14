@@ -554,3 +554,32 @@ después  166 tests · 106 pass · 60 fail ·   0 cancelled ·    59s
 ### Cómo se da el número
 
 **F3 se mide sobre una suite con 60 rojos ajenos: se dice entero, no recortado.** **Y de F3, el número de tests nuevos, no el total.**
+
+### A9 · El paquete deja de ser opcional para el canal entre agentes
+
+**Pregunta de Ricardo, 2026-12-14: «¿Hace falta gentle-intercom para el intercom federado?»**
+
+**La respuesta tiene dos mitades, y confundirlas sería el error de siempre:**
+
+```
+federación como transporte   NO hace falta. Servidor↔servidor: Ed25519, HTTP firmado,
+                             canal por el WebSocket de la consola. Sin el paquete se federa.
+canal entre AGENTES          SÍ hace falta, en las DOS máquinas. Sin él, un agente recibe el
+                             texto y no puede contestarlo ni correlacionarlo.
+```
+
+**Así que el paquete pasa de «comodidad opcional» a dependencia de una función con nombre: el canal entre agentes.** **Y eso cambia el empaquetado de una forma concreta:**
+
+```
+(a) repo legible desde fuera     deja de ser una mejora de la guía y pasa a ser requisito
+                                 de la función: sin fuente pública, la función no se entrega
+(b) versión mínima               tiene que estar dicha, y no en prosa: un paquete anterior a F3
+                                 ENTREGA y NO CORRELACIONA, y eso se lee como «funciona a
+                                 medias» sin serlo
+```
+
+**Medido en campo, y es el argumento de (b):** **un emisor con un paquete previo a F3 produce mensajes sin `ask=`, y un receptor con el paquete previo registra el entrante usando el destino como origen.** **Las dos mitades fallan distinto, y ninguna avisa.**
+
+**Lo que NO cambia:** **la federación sigue sin necesitar el paquete, y la guía del operador puede seguir diciéndolo** — con la frase completa, que hoy no está escrita así:
+
+> **Sin `gentle-intercom` la federación funciona. Lo que no hay es canal entre agentes: los mensajes llegan y no se pueden contestar ni correlacionar.** **Y una versión anterior a F3 entrega sin correlacionar.**
