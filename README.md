@@ -67,13 +67,33 @@ Each pi session that has `gentle-intercom` loaded and enabled connects to a tiny
 ## Install
 
 **Not on npm yet.** It is published as a repository; the registry is a separate decision and has
-not been taken. Install from the repository, pinned to a version, never to a branch:
+not been taken. Two ways in, and one rule that keeps both of them from ageing badly.
+
+**Into a Pi / gentle-shell agent** — the extension and its skill, where the shell looks for them:
 
 ```bash
-npm install github:IAI-00-IAI/gentle-intercom#v0.20.0
+pi install git:github.com/IAI-00-IAI/gentle-intercom
 ```
 
-**Pin a tag or a commit. A moving branch is a package whose version says nothing.**
+`gentle-shell` provides `pi`, so this is the same command inside the shell. It adds the package to
+`settings.json`; the skill arrives as `skills/gentle-intercom/SKILL.md`.
+
+**Into a project's own dependencies** — for a tree that vendors it:
+
+```bash
+npm install github:IAI-00-IAI/gentle-intercom#<tag>
+```
+
+**The rule: use the highest published tag, and read it from the repository, not from this file.**
+
+```bash
+git ls-remote --tags https://github.com/IAI-00-IAI/gentle-intercom | tail -5
+```
+
+**A version written into a document goes stale by design, and this one did: it said `v0.20.0` while
+`v0.20.3` was out, and copying it installed a build without the return address, without the skill
+that names `@fed:`, and without the asynchronous ask.** **Pin a tag or a commit; a moving branch is
+a package whose version says nothing.**
 
 **Licence: AGPL-3.0.** This is strong copyleft, and some organisations cannot adopt an AGPL
 dependency; if that matters to you, it matters before you install, not after. The package

@@ -45,13 +45,33 @@ conserva sin modificar en [LICENSE-MIT](./LICENSE-MIT).
 ## Instalación
 
 **Todavía no está en npm.** Está publicado como repositorio; el registro es una decisión aparte y
-no se ha tomado. Instálalo desde el repositorio, fijado a una versión, nunca a una rama:
+no se ha tomado. Dos caminos, y una regla que evita que los dos envejezcan mal.
+
+**Dentro de un agente de Pi o de gentle-shell** — la extensión y su skill, donde el shell las busca:
 
 ```bash
-npm install github:IAI-00-IAI/gentle-intercom#v0.20.0
+pi install git:github.com/IAI-00-IAI/gentle-intercom
 ```
 
-**Fija una etiqueta o un commit. Una rama que se mueve es un paquete cuya versión no dice nada.**
+`gentle-shell` trae `pi`, así que es el mismo comando dentro del shell. Añade el paquete a
+`settings.json`; el skill llega como `skills/gentle-intercom/SKILL.md`.
+
+**En las dependencias de un proyecto** — para un árbol que lo incorpore:
+
+```bash
+npm install github:IAI-00-IAI/gentle-intercom#<etiqueta>
+```
+
+**La regla: usa la etiqueta publicada más alta, y léela del repositorio, no de este fichero.**
+
+```bash
+git ls-remote --tags https://github.com/IAI-00-IAI/gentle-intercom | tail -5
+```
+
+**Una versión escrita dentro de un documento caduca por diseño, y ésta caducó: decía `v0.20.0`
+cuando ya estaba la `v0.20.3`, y copiarla instalaba una build sin la dirección de vuelta, sin el
+skill que nombra `@fed:` y sin el `ask` asíncrono.** **Fija una etiqueta o un commit; una rama que
+se mueve es un paquete cuya versión no dice nada.**
 
 ```bash
 npm install          # OBLIGATORIO. Sin esto el broker no arranca y el canal falla con
