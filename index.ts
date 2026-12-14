@@ -935,7 +935,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         // receipt alone would leave the agent waiting for something it never sees.
         emitMessageReceipt(ask.id, outcome === "answered" ? "injected" : "expired", text);
         try {
-          pi.sendMessage({ customType: "intercom_message", content: text, display: true, details: { federatedAsk: ask.id, outcome } });
+          // Its own type: `customType` is a stored format, and a type that means two things forces
+        // every consumer to guess from the payload. That guess is what broke a session.
+        pi.sendMessage({ customType: "intercom_federated_outcome", content: text, display: true, details: { federatedAsk: ask.id, outcome } });
         } catch {
           // The session may be shutting down; the receipt above already recorded the outcome.
         }
@@ -2867,7 +2869,12 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   const inlineMessageExpansion = new WeakMap<object, { globalExpanded: boolean; expanded: boolean }>();
   pi.registerMessageRenderer("intercom_message", (message, options, theme) => {
     const details = message.details as { from: SessionInfo; message: Message; replyCommand?: string; bodyText?: string } | undefined;
-    if (!details) return undefined;
+    // Presence is not shape. Measured 2026-12-14: an entry written under this customType with a
+    // different `details` passed this guard, built a component with `message === undefined`, and
+    // threw in renderLines. On resume the TUI renders every stored message, so the session became
+    // unopenable for ever: the poisonous entry is in the transcript and the process dies before
+    // anything can be done. A guard that only asks "is there a details" cannot stop that.
+    if (!details?.from || !details?.message) return undefined;
     let expansionState = inlineMessageExpansion.get(message);
     if (!expansionState) {
       expansionState = { globalExpanded: options.expanded, expanded: options.expanded };
