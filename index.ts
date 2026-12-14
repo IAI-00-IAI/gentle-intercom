@@ -2182,7 +2182,13 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         return {
           content: [{
             type: "text",
-            text: `Delivered to ${federatedTarget.sessionId}@fed:${federated.peer.slice(0, 8)} at level "${federated.level}". A federated peer cannot answer yet, so this is a send and not an ask.`,
+            // "A federated peer cannot answer yet" was false: measured 2026-12-14, a peer answered and
+            // the text arrived. What is true is narrower and has to be said separately -- the
+            // send succeeded, and an answer can come back but cannot be matched to this
+            // question, because nothing carries a correlation id. A message that describes the
+            // world wrongly makes the next reader conclude the opposite, and that happened
+            // three times today.
+            text: `Delivered to ${federatedTarget.sessionId}@fed:${federated.peer.slice(0, 8)} at level "${federated.level}". The peer can answer, but the answer cannot be matched to this question: no correlation id travels with it, so expect it as a separate message.`,
           }],
           details: { federated: true, delivered: true },
         };
