@@ -633,3 +633,40 @@ petición que a su vecina le da `200`, en el mismo segundo.** **Es `listed-but-r
 el código lo distingue de `not-listed`: uno se arregla esperando, el otro refrescando.** **El
 efecto sobre un agente es que lee «el peer rechazó», que suena a peer caído o a bloqueo, cuando
 la verdad es «esa sesión está muerta y la lista no se ha enterado».**
+
+### A11 · El test del cable: dos intentos y una guarda antes del tercero
+
+**Estado:** **la máquina de estados de las esperas tiene 6 tests y está en verde.** **El cable entre
+el tool y el handler no tiene ninguno.** **El `ask` asíncrono está escrito y no publicado.**
+
+**Los dos intentos murieron igual:** `✖` sin aserción, ~2,5 s, y el fichero con
+`Interrupted while running`. **Eso no es una aserción que falla: es el proceso que muere.**
+
+```
+intento 1   sin ningún SIGKILL en el test            -> murió igual
+intento 2   con SIGKILL por el pid de broker.pid     -> murió igual
+```
+
+**Así que el `SIGKILL` no explica el primero, y por eso no se escribe como causa.** **Sí explica una
+clase de fallo que hay que blindar antes del tercer intento:**
+
+```ts
+// antes de matar nada:
+pid !== process.pid                      // matarse a sí mismo da «Interrupted» sin mensaje
+el pid es descendiente de este proceso   // ps --ppid, o el árbol de spawn
+el cmdline del pid contiene "broker"     // un pid reciclado no es un broker
+si algo no cuadra -> diagnostic con el texto y FALLA, no SIGKILL
+```
+
+**`SIGKILL` es la señal que no deja mensaje: por eso un error de dirección en el kill se lee como
+un test interrumpido y no como un fallo.** **Es la clase del `pkill -f` que se mata a sí mismo, con
+un entero en lugar de un patrón.**
+
+**Primera instrucción para el tercero, y no es la hipótesis: leer el mensaje del runner.** **Un
+`Interrupted` sin aserción significa que el proceso murió; lo siguiente es saber quién lo mató —
+señal, salida, o excepción no capturada en un manejador de evento— y eso se ve con el mensaje
+delante.**
+
+**Y lo que el intento sí dejó, que vale más que el test:** **`4a05a45` — el desenlace de un `ask`
+federado va también a la sesión, no sólo al recibo.** **Un `ask` que expiraba dejaba al agente
+esperando una respuesta ya declarada perdida.**
