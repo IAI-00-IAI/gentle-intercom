@@ -7,6 +7,17 @@ export interface IntercomContext {
   from: SessionInfo;
   message: Message;
   receivedAt: number;
+  /**
+   * What goes back to the sender as its correlation id, when that is not `message.id`.
+   *
+   * A federated question is keyed by (fingerprint, ask) so two peers can send the same `ask-1`
+   * without one overwriting the other -- `Map.set` does not warn, it replaces. But the id that
+   * goes back must be exactly the one the sender minted, or its wait cannot match. One field
+   * cannot do both jobs, which is what this one is for.
+   */
+  correlationId?: string;
+  /** The key this question is stored under, which is what dismissals and counts use. */
+  pendingKey?: string;
 }
 
 function matchesPendingSender(context: IntercomContext, to: string): boolean {
@@ -53,10 +64,24 @@ export class ReplyTracker {
 
   constructor(private readonly askTimeoutMs = getAskTimeoutMs()) {}
 
-  recordIncomingMessage(from: SessionInfo, message: Message, receivedAt = Date.now()): IntercomContext {
-    const context = { from, message, receivedAt };
+  recordIncomingMessage(
+    from: SessionInfo,
+    message: Message,
+    receivedAt = Date.now(),
+    options: { key?: string; correlationId?: string } = {},
+  ): IntercomContext {
+    const key = options.key ?? message.id;
+    const context: IntercomContext = {
+      from,
+      message,
+      receivedAt,
+      ...(options.correlationId ? { correlationId: options.correlationId } : {}),
+      ...(key !== message.id ? { pendingKey: key } : {}),
+    };
     if (message.expectsReply) {
-      this.pendingAsks.set(message.id, context);
+      // The key and the correlation are different jobs: the key has to be unique among peers,
+      // the correlation has to be exactly what the sender minted.
+      this.pendingAsks.set(key, context);
     }
     return context;
   }

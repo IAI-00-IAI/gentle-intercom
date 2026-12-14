@@ -2695,7 +2695,12 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       );
       return { action: "continue" as const };
     }
-    const messageId = parsed.replyTo ?? `federated-${Date.now().toString(36)}`;
+    // The key is (fingerprint, ask) and the correlation is the ask itself. Two peers may send the
+    // same ask id, and `Map.set` would replace one with the other without a word.
+    const messageId = parsed.replyTo
+      ? `${parsed.origin.fingerprintPrefix}:${parsed.replyTo}`
+      : `federated-${Date.now().toString(36)}`;
+    const correlationId = parsed.replyTo;
     replyTracker.recordIncomingMessage(
       {
         id: `${parsed.origin.replySessionId}@fed:${parsed.origin.fingerprintPrefix}`,
@@ -2712,6 +2717,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         content: { text: parsed.body },
         expectsReply: true,
       },
+      undefined,
+      { correlationId },
     );
     return { action: "continue" as const };
   });
@@ -3539,7 +3546,7 @@ Usage:
                 createCompanionDeps(companionAdminUrl()),
                 // The return address is this session: the peer cannot answer back otherwise, and it
                 // cannot deduce it -- the prefix it writes names the destination, not the sender.
-                federatedSendOptions(target.message.id, connectedClient.sessionId),
+                federatedSendOptions(target.correlationId ?? target.message.id, connectedClient.sessionId),
               );
               if (!federated.delivered) {
                 return {

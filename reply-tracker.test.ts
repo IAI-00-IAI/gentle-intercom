@@ -262,3 +262,40 @@ test("findUniquePendingAskFrom does not mutate tracker state", () => {
 
   assert.deepEqual(tracker.listPending(1002).map((context) => context.message.id), ["ask-1"]);
 });
+
+// Two peers, the same ask id. With the alphabet the contract allows, `ask-1` from two peers is
+// perfectly possible, and a key of `message.id` alone makes `Map.set` replace one with the other
+// without a word.
+test("two peers sending the same ask id are two questions, not one", () => {
+  const tracker = new ReplyTracker();
+  const session = (id: string) => ({
+    id,
+    cwd: "/repo",
+    model: "m",
+    pid: 1,
+    startedAt: 0,
+    lastActivity: 0,
+  });
+  const question = (id: string, text: string) => ({
+    id,
+    timestamp: 0,
+    content: { text },
+    expectsReply: true,
+  });
+
+  const fromA = session("aaaa@fed:aaaaaaaa");
+  const fromB = session("bbbb@fed:bbbbbbbb");
+  // The message id is the bare ask: that is what the sender minted, and what a reply must
+  // echo. Only the key keeps them apart.
+  tracker.recordIncomingMessage(fromA, question("ask-1", "de A"), 0, { key: "aaaaaaaa:ask-1", correlationId: "ask-1" });
+  tracker.recordIncomingMessage(fromB, question("ask-1", "de B"), 0, { key: "bbbbbbbb:ask-1", correlationId: "ask-1" });
+
+  const pending = tracker.listPending(1);
+  assert.equal(pending.length, 2, "both questions are still waiting");
+  assert.deepEqual(pending.map((entry) => entry.correlationId).sort(), ["ask-1", "ask-1"]);
+
+  // The keys differ even though the asks do not, which is what keeps them apart; and both carry
+  // the correlation the sender minted, which is what makes a reply matchable at the far end.
+  const keys = pending.map((entry) => entry.pendingKey).sort();
+  assert.deepEqual(keys, ["aaaaaaaa:ask-1", "bbbbbbbb:ask-1"]);
+});
