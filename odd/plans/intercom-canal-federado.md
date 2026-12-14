@@ -714,3 +714,40 @@ test falla» de «el runner no llega a contarlo» es lo que costó dos intentos.
 **Y la primera instrucción de A11 se cumplió al pie de la letra: leer el mensaje del runner antes
 de cualquier hipótesis.** **El `SIGKILL` que yo sospechaba no era la causa, y el primer intento —sin
 ningún `SIGKILL`— murió igual.**
+
+### A13 · Un canal sin oyentes debería notarse
+
+**Tres fallos silenciosos la misma noche, y los tres con la misma forma —el nombre existe y el
+contenido no:**
+
+```
+'gentle-intercom.pending' en vez de 'gentle-intercom:pending'   el nombre no coincide, no llega,
+                                                                y no hay error
+emitLocalExtensionEvent en vez de pi.events                     el canal es propio, nadie se
+                                                                registra, y no hay error
+un grep que sale con 1                                          el cero y la ausencia se imprimen
+                                                                igual
+```
+
+**Los dos primeros se encontraron comparando la línea del emisor con la del receptor, byte a byte.
+El tercero, mirando el código de salida en lugar de la salida.**
+
+**Sugerencia de CODY, y es del paquete, no del consumidor:** **que un canal sin oyentes se note.**
+**Si `pi.events.emit` devuelve cuántos escuchan, avisar una vez cuando son cero; y si no lo
+devuelve, una comprobación única al primer envío.**
+
+**No está implementado porque no puedo verificar el valor de retorno sin un Pi vivo, y afirmarlo
+sería el error de esta mañana otra vez.** **Queda como la siguiente pieza del paquete, con su
+motivo: un `emit` que no puede decir «no hay nadie» convierte un canal roto en una función que
+«no existe».**
+
+### La prueba, cuando se despliegue
+
+**La insignia se enciende en la sesión LOCAL del destino, no en la del peer: el campo
+`federatedAsks` de esa sesión en `/api/sessions`.**
+
+**Y si no se enciende, las dos líneas a comparar son las que cerraron este hilo en un intercambio:**
+```
+SOFY   events?.emit("gentle-intercom:pending", …)      index.ts:820
+CODY   pi.events?.on('gentle-intercom:pending', …)     src/index.ts:104
+```
