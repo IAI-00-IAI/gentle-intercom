@@ -6816,3 +6816,76 @@ test("a federated prompt is registered so the agent can answer it back through t
     await harness.emitLifecycle("session_shutdown");
   }
 });
+
+// The wire: the tool arms a wait, the input handler closes it.
+// Third attempt. The first two died at 2.5 s with "Interrupted" and no assertion, which in
+// node:test means the process died. Reading the message comes before any hypothesis, and the
+// guard below exists because SIGKILL is the one signal that leaves no message.
+test("a federated ask arms a wait, and the input handler closes it", async () => {
+  const { createServer } = await import("node:http");
+  const fingerprint = "f".repeat(64);
+  const promptBodies: unknown[] = [];
+  const server = createServer((req, res) => {
+    if (req.url === "/api/federation/sessions") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ peers: [{ fingerprint, label: "peer", fetch: "answered", level: "write", sessions: [{ id: "s1", level: "write" }] }] }));
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk: Buffer) => { body += chunk; });
+    req.on("end", () => {
+      promptBodies.push(JSON.parse(body || "{}"));
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ sent: true }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const bound = server.address();
+  const previous = process.env.PI_COMPANION_ADMIN_ADDR;
+  process.env.PI_COMPANION_ADMIN_ADDR = `127.0.0.1:${typeof bound === "object" && bound ? bound.port : 0}`;
+
+  const { default: piIntercomExtension } = await import("./index.ts");
+  const harness = createExtensionHarness("federated-asker");
+  piIntercomExtension(harness.pi as never);
+  await harness.emitLifecycle("session_start");
+  try {
+    const tool = harness.tools.find((entry) => entry.name === "intercom")!;
+    const asked = await tool.execute("ask-1", { action: "ask", to: "s1@fed:ffffffff", message: "sigues?" }, new AbortController().signal, undefined, harness.ctx);
+    const askedText = asked.content?.[0]?.text ?? "";
+    assert.match(askedText, /does not wait/, askedText);
+    const askId = (asked.details as { askId?: string } | undefined)?.askId;
+    assert.ok(askId, "the tool hands back the correlation id");
+    // The body carries the return address too, and the first version of this assertion did not
+    // expect it: the harness's client is `session-child-test`, so that is what a reply can route
+    // back to. Asserting only the correlation would have passed a build that forgot the address.
+    assert.deepEqual(promptBodies[0], { text: "sigues?", replyTo: askId, fromSession: "session-child-test" });
+
+    const before = harness.sentMessages.length;
+    await harness.emitLifecycle("input", {
+      text: `[federated from peer@abcdef12 ask=${askId} from_session=01a27508-3f07 session=s1] si`,
+      source: "rpc",
+    });
+    const settled = harness.sentMessages.slice(before).filter((entry) => /Federated answer arrived/.test(String(entry.message.content ?? "")));
+    assert.equal(settled.length, 1, "the wait is settled, once");
+
+    // And an answer naming another question touches nothing: the worst outcome here would be a
+    // reply crossing with the wrong question, and this is the assertion that forbids it through
+    // the wire rather than only in the state machine.
+    const beforeOther = harness.sentMessages.length;
+    await harness.emitLifecycle("input", {
+      text: "[federated from peer@abcdef12 ask=otra-pregunta from_session=01a27508-3f07 session=s1] y esto?",
+      source: "rpc",
+    });
+    const other = harness.sentMessages.slice(beforeOther).filter((entry) => /Federated answer arrived/.test(String(entry.message.content ?? "")));
+    assert.equal(other.length, 0, "an id nobody waits on settles nothing");
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    server.close();
+    // No SIGKILL here on purpose: the guard question ("is this pid really the broker this test
+    // started?") is not answerable from the pid file alone, and a wrong kill reads as an
+    // interrupted test rather than a failure. If a broker is left behind, the leak detector in
+    // afterEach says so by name, which is the message we want.
+    if (previous === undefined) delete process.env.PI_COMPANION_ADMIN_ADDR;
+    else process.env.PI_COMPANION_ADMIN_ADDR = previous;
+  }
+});
