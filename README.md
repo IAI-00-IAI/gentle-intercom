@@ -31,13 +31,25 @@ two are different jobs and different clocks, and neither version number is "the 
 **What it does not do.** It does not federate sessions by itself. The companion owns the peer
 registry, the keys and the signed transport; this package is the agent's end of it.
 
-**Version matters, and silence is the problem.** A package older than 0.20.0 **delivers and does
-not correlate**: the message arrives, the answer cannot be matched to the question. Both ends
-need 0.20.0 or newer for a correlated exchange.
+**Version matters, and silence is the problem.** A package older than **0.20.3** **delivers and does
+not correlate**: the message arrives, the answer cannot be matched to the question, and neither
+end can see why. Both ends need 0.20.3 or newer.
 
-**Not yet proven end to end.** The correlation has unit, integration and contract coverage, and
-has not been exercised between two machines both running 0.20.0. Until it is, treat a federated
-`ask` as delivered-and-not-yet-correlated, which is exactly what the tool says when it sends.
+**The correlation is proven between two separate machines.** A question left one machine and came
+back to it:
+
+```
+out   ask=orq-e2e-1  from_session=<sender>    session=<peer>
+back  ask=orq-e2e-1  from_session=<peer>      session=<sender>
+```
+
+**The sender got its own id back**, which is the whole of it: the answer found its question across
+a network, and the prefix shows where each field came from.
+
+**What is still not proven: the asynchronous ask.** The mechanism exists -- a send with a
+correlation, a wait armed before it leaves, three outcomes -- and **no one has yet watched a real
+wait close on its own, by answer or by deadline.** Treat a federated ask as delivered-and-tracked,
+which is what the tool says when it sends.
 
 **Licence: AGPL-3.0.** Strong copyleft; some organisations cannot adopt an AGPL dependency, and
 that matters before installing rather than after. The package derives from
@@ -113,7 +125,7 @@ derives from `pi-intercom` by Nico Bailon under MIT, and that notice is kept in 
 
 **Federation needs this package on every machine that takes part in the agent channel.** The
 transport itself is server-to-server and does not, but a message received without this package
-is text an agent cannot answer or correlate. A version older than 0.20.0 delivers and does not
+is text an agent cannot answer or correlate. A version older than 0.20.3 delivers and does not
 correlate.
 
 ```bash
@@ -744,7 +756,7 @@ For native cross-machine `send`, address the session as `reviewer@workstation` (
 
 The relay carries structured SSH-asserted origin metadata. Incoming headers render `From worker@laptop · unverified cross-machine` and provide a new-message `send` hint to that address. This identity is not cryptographically verified: anyone with SSH access that can invoke the relay can claim it. Cross-machine `ask`, `replyTo`, attachments, supersede, retry, `noWake`, cwd/project-pane routing, and lifecycle actions are not supported in v1.
 
-Discovery and delivery are bounded by five-second and fifteen-second timeouts respectively. Remote hosts must provide a compatible `gentle-intercom relay` command (any 0.20.0 or newer; older builds answer as an unknown relay version). Non-interactive SSH often has a minimal `PATH`; set the trusted global `crossMachine.remoteCommand` to an absolute command when needed. Unknown relay versions and non-JSON responses produce an upgrade error.
+Discovery and delivery are bounded by five-second and fifteen-second timeouts respectively. Remote hosts must provide a compatible `gentle-intercom relay` command (any 0.20.3 or newer; older builds answer as an unknown relay version). Non-interactive SSH often has a minimal `PATH`; set the trusted global `crossMachine.remoteCommand` to an absolute command when needed. Unknown relay versions and non-JSON responses produce an upgrade error.
 
 ## How It Works
 

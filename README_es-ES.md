@@ -28,14 +28,25 @@ relojes distintos, y ninguna de las dos versiones es «la más nueva».
 **Qué NO hace.** No federa sesiones por sí solo. El companion es dueño del registro de pares, de
 las claves y del transporte firmado; este paquete es el extremo del agente.
 
-**La versión importa, y el silencio es el problema.** Un paquete anterior a 0.20.0 **entrega y no
-correlaciona**: el mensaje llega y la respuesta no se puede casar con la pregunta. Las dos puntas
-necesitan 0.20.0 o superior para un intercambio correlacionado.
+**La versión importa, y el silencio es el problema.** Un paquete anterior a **0.20.3** **entrega y no
+correlaciona**: el mensaje llega, la respuesta no se puede casar con la pregunta, y ninguna de las
+dos puntas puede ver por qué. Las dos necesitan 0.20.3 o superior.
 
-**Todavía no probado de punta a punta.** La correlación tiene cobertura unitaria, de integración
-y de contrato, y **no se ha ejercitado entre dos máquinas corriendo ambas 0.20.0**. Mientras eso
-siga así, trata un `ask` federado como entregado-y-aún-no-correlacionado, que es exactamente lo
-que dice la herramienta al enviar.
+**La correlación está probada entre dos máquinas distintas.** Una pregunta salió de una y volvió a
+ella:
+
+```
+ida    ask=orq-e2e-1  from_session=<emisor>  session=<peer>
+vuelta ask=orq-e2e-1  from_session=<peer>    session=<emisor>
+```
+
+**El emisor recuperó su propio id**, y eso es todo: la respuesta encontró su pregunta a través de
+una red, y el prefijo enseña de dónde salió cada campo.
+
+**Lo que sigue sin probarse: el `ask` asíncrono.** El mecanismo existe —un envío con correlación,
+una espera armada antes de salir, tres desenlaces— y **nadie ha visto todavía una espera real
+cerrarse sola, ni por respuesta ni por plazo.** Trata un `ask` federado como
+entregado-y-en-seguimiento, que es lo que dice la herramienta al enviar.
 
 **Licencia: AGPL-3.0.** Copyleft fuerte; algunas organizaciones no pueden adoptar una dependencia
 AGPL, y eso importa antes de instalar, no después. El paquete deriva de
@@ -123,7 +134,7 @@ que una parcial que dice dónde está el resto.
 
 ```
 un ask federado en vuelo no sobrevive un reinicio del receptor
-una versión anterior a 0.20.0 entrega sin correlacionar
+una versión anterior a 0.20.3 entrega sin correlacionar
 la correlación no se ha probado entre dos máquinas con este paquete
 el compañero y este paquete se despliegan juntos, no uno detrás del otro
 ```
