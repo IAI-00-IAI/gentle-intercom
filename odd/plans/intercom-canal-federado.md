@@ -583,3 +583,53 @@ canal entre AGENTES          SÍ hace falta, en las DOS máquinas. Sin él, un a
 **Lo que NO cambia:** **la federación sigue sin necesitar el paquete, y la guía del operador puede seguir diciéndolo** — con la frase completa, que hoy no está escrita así:
 
 > **Sin `gentle-intercom` la federación funciona. Lo que no hay es canal entre agentes: los mensajes llegan y no se pueden contestar ni correlacionar.** **Y una versión anterior a F3 entrega sin correlacionar.**
+
+### A10 · El contrato del prefijo, medido en el cable (2026-12-14)
+
+**Los dos prefijos, literales, leídos en la sesión del HP. No son ejemplos: son lo que el daemon
+del receptor escribió.**
+
+```
+con replyTo
+[federated from ricardoPC@6f6285b6 ask=probe-origen-2
+ from_session=01a2117c-75a6-72ca-ac3c-26b6d1a4938b
+ session=01a27471-45fe-7092-910c-46220e110744]
+
+sin replyTo (send llano)
+[federated from ricardoPC@6f6285b6
+ from_session=01a2117c-75a6-72ca-ac3c-26b6d1a4938b
+ session=01a27471-45fe-7092-910c-46220e110744]
+```
+
+**Y las tres comprobaciones que importan:**
+
+```
+from_session ≠ session     en los dos casos: el origen y el destino son campos distintos
+ask                        presente con replyTo, AUSENTE sin él (no vacío)
+las tres piezas            extensión -> payload firmado -> prefijo escrito por el receptor
+```
+
+**Lo que esto prueba:** **el emisor manda su sesión, el daemon del emisor la pone en el payload
+que firma, y el daemon del receptor la escribe en el prefijo.** **El receptor ya tiene una
+dirección de vuelta que no puede haber inventado.**
+
+**Lo que NO prueba todavía:** **la vuelta completa — que un `ask` real desde una sesión, contestado
+con `reply`, complete la espera del emisor.** **Eso necesita una sesión nueva en cada punta: la
+extensión se carga por sesión y ninguna de las que estaban abiertas tiene estas dos piezas.**
+
+### Y un instrumento que respondió sobre otra pregunta
+
+**La primera medición de ORQ dijo «¿distintos? False».** **No era el contrato: era su regex.**
+**`session=([A-Za-z0-9_-]+)` también matchea dentro de `from_session=`, así que comparaba el valor
+consigo mismo.** **Con `(?<!from_)` salió la verdad.**
+
+**Es la misma clase que el `grep` sobre un directorio inexistente y que el commit que se llamaba
+`from_session` sin contenerlo: el instrumento respondió, la pregunta era otra.**
+
+### Un estado que el roster publica y no existe
+
+**`NEW2` aparece en el roster en `write` y su sesión no acepta input: `http=404` con la misma
+petición que a su vecina le da `200`, en el mismo segundo.** **Es `listed-but-refused`, y por eso
+el código lo distingue de `not-listed`: uno se arregla esperando, el otro refrescando.** **El
+efecto sobre un agente es que lee «el peer rechazó», que suena a peer caído o a bloqueo, cuando
+la verdad es «esa sesión está muerta y la lista no se ha enterado».**
