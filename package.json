@@ -1,7 +1,31 @@
 {
   "name": "gentle-intercom",
   "version": "0.20.6",
-  "license": "AGPL-3.0-only",
+  "description": "Extension that gives a session an intercom tool and a broker that routes messages to other sessions by name or id. Federation is the same tool with a peer-qualified address, so an agent can ask a session on another machine and receive the answer.",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi-coding-agent",
+    "pi",
+    "remote-control",
+    "remote-agent",
+    "companion",
+    "gentle-shell",
+    "gentle-pi",
+    "session-dashboard",
+    "developer-tools",
+    "mobile"
+  ],
+  "homepage": "https://github.com/IAI-00-IAI/gentle-intercom#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IAI-00-IAI/gentle-intercom.git"
+  },
+  "bugs": {
+    "url": "https://github.com/IAI-00-IAI/gentle-intercom/issues"
+  },
+  "author": "Ricardo Garicano Arenas (rgaricano) <rgaricano@gmail.com>",
+  "license": "AGPL-3.0",
   "type": "module",
   "main": "index.ts",
   "bin": {
