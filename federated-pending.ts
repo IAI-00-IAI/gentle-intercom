@@ -36,11 +36,15 @@ export interface FederatedPendingAsk {
 /** A federated pending ask, or null when the context is not one. */
 export function federatedPendingOf(context: IntercomContext): FederatedPendingAsk | null {
   // The composite key is only set for federated entrants; a local ask keeps its own id.
-  const key = context.pendingKey;
-  if (!key) return null;
+  const key = context.pendingKey ?? context.message.id;
   const separator = key.indexOf(":");
   if (separator <= 0) return null;
   const peer = key.slice(0, separator);
+  // Shape, not presence: a local ask whose id happens to contain a colon is not a federated one.
+  // The peer half is a fingerprint prefix, and measured 2026-12-15 that is the only reliable
+  // marker -- the earlier check ("pendingKey was set") was never true on the real path, because
+  // the federated entry's message id already IS the composite key.
+  if (!/^[0-9a-f]{8,64}$/i.test(peer)) return null;
   const ask = context.correlationId ?? key.slice(separator + 1);
   if (peer.length === 0 || ask.length === 0) return null;
   return { peer, ask, session: context.from.id };

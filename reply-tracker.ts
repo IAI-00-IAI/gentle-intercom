@@ -76,7 +76,7 @@ export class ReplyTracker {
       message,
       receivedAt,
       ...(options.correlationId ? { correlationId: options.correlationId } : {}),
-      ...(key !== message.id ? { pendingKey: key } : {}),
+      pendingKey: key,
     };
     if (message.expectsReply) {
       // The key and the correlation are different jobs: the key has to be unique among peers,
