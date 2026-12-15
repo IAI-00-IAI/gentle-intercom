@@ -795,3 +795,36 @@ answered    visto en campo, con id y hora
 refused     visto en campo hoy, cuando el peer rechazó el nombre del destino
 timed-out   no visto: el único de los tres que nadie ha esperado
 ```
+
+### A15 · Los tres desenlaces, observados en campo
+
+**El `timed-out`, medido el 2026-12-15 por la sesión `PC_new1`:**
+
+```
+14:35:19.560Z  ask fed-mxoszvxp-9cfn68 a HP_new0
+               texto: «NO respondas. La espera debe cerrarse sola a los 10 minutos.»
+14:45:19.029Z  se cerró SOLA, 9,5 ms antes del décimo minuto exacto
+
+"No federated answer from HP_new0@fed:d3b92f19 within the deadline;
+ the peer still answers, so it did not reply."
+
+registro  custom_message intercom_federated_outcome · details {outcome: timed-out}
+```
+
+**La frase elegida es la rama `reachable === true` —«no contestó»— y no «se perdió».** **Es la mitad del
+diseño que consulta al daemon antes de decidir: sin esa consulta, un plazo agotado habría dicho «se
+perdió» con el peer vivo delante, y el siguiente habría buscado una caída de red que no ocurrió.**
+
+**Y el asentamiento usó el `customType` nuevo de la 0.20.5:** **la corrección del crash del renderer
+está funcionando en producción, no sólo en el test.**
+
+**Los tres, juntos y por primera vez:**
+
+```
+answered   9 s · el id emitido volvió intacto
+refused    listed-but-refused mientras el peer se registraba
+timed-out  10 min · con la frase que distingue no contestó de se perdió
+```
+
+**Lo que falta ya no es un desenlace: es el uso.** **Ninguno de los tres se había visto antes de esta
+semana, y los tres se han visto en tres días.**
