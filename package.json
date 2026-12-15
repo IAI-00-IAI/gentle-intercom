@@ -25,7 +25,7 @@
     "url": "https://github.com/IAI-00-IAI/gentle-intercom/issues"
   },
   "author": "Ricardo Garicano Arenas (rgaricano) <rgaricano@gmail.com>",
-  "license": "AGPL-3.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "main": "index.ts",
   "bin": {
