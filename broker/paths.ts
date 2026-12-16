@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync } from "fs";
 import { isAbsolute, join, resolve } from "path";
 import { homedir } from "os";
+import { envRenamed } from "../env-compat.ts";
 
 export const INTERCOM_DIR_MODE = 0o700;
 export const INTERCOM_RUNTIME_FILE_MODE = 0o600;
@@ -69,12 +70,12 @@ export function shouldUseWindowsTcpTransport(
     return false;
   }
 
-  const transport = env.PI_INTERCOM_TRANSPORT?.trim().toLowerCase();
+  const transport = envRenamed("GENTLE_INTERCOM_TRANSPORT", "PI_INTERCOM_TRANSPORT", env)?.toLowerCase();
   if (transport === "tcp") {
     return true;
   }
 
-  const legacyOptIn = env.PI_INTERCOM_TCP?.trim().toLowerCase();
+  const legacyOptIn = envRenamed("GENTLE_INTERCOM_TCP", "PI_INTERCOM_TCP", env)?.toLowerCase();
   return legacyOptIn === "1" || legacyOptIn === "true";
 }
 

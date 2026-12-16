@@ -11,7 +11,7 @@ export const INTERCOM_SESSION_IDENTITY_EVENT = "intercom:session-identity";
  * Emitted on the session's own event bus at session start, before the intercom
  * ID is chosen. An extension that owns this session's routing address (for
  * example a subagent launcher) calls `claim` synchronously; the first non-empty
- * claim becomes this session's intercom ID and wins over `PI_INTERCOM_STABLE_ID`
+ * claim becomes this session's intercom ID and wins over `GENTLE_INTERCOM_STABLE_ID`
  * and `stableId`, which are process- and machine-wide. The session name stays
  * free for a human-readable label.
  */

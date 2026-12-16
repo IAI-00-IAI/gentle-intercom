@@ -17,6 +17,7 @@ import {
   type BrokerConnectTarget,
 } from "./paths.ts";
 import { getAskTimeoutMs } from "../config.ts";
+import { envRenamed } from "../env-compat.ts";
 import { sameCwd } from "../cwd.ts";
 import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE } from "../types.ts";
 import type { DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapability, MessageControl, MessageReceiptStatus } from "../types.ts";
@@ -55,10 +56,10 @@ const MAX_MAILBOX_MESSAGES = 256;
 const DELIVERY_RECORD_RETENTION_MS = 60 * 60 * 1000;
 const MAX_DELIVERY_RECORDS = 4096;
 // Must stay below the client's 10s send timeout, so an unconfirmed send resolves as unknown instead of throwing.
-const RECEIPT_TIMEOUT_MS = readPositiveIntEnv(process.env.PI_INTERCOM_RECEIPT_TIMEOUT_MS, 5000, 10_000);
+const RECEIPT_TIMEOUT_MS = readPositiveIntEnv(envRenamed("GENTLE_INTERCOM_RECEIPT_TIMEOUT_MS", "PI_INTERCOM_RECEIPT_TIMEOUT_MS"), 5000, 10_000);
 const RECEIPT_PROOF_STATUSES = new Set<MessageReceiptStatus>(["receiver_received", "acknowledged", "queued", "injected"]);
 const LIVENESS_MISSED_INTERVALS = 3;
-const LIVENESS_SWEEP_MS = readPositiveIntEnv(process.env.PI_INTERCOM_LIVENESS_SWEEP_MS, 10_000);
+const LIVENESS_SWEEP_MS = readPositiveIntEnv(envRenamed("GENTLE_INTERCOM_LIVENESS_SWEEP_MS", "PI_INTERCOM_LIVENESS_SWEEP_MS"), 10_000);
 const TCP_KEEPALIVE_DELAY_MS = 30_000;
 
 function readPositiveIntEnv(raw: string | undefined, fallback: number, limit = Infinity): number {

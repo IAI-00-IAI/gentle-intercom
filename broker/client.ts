@@ -5,6 +5,7 @@ import { writeMessage, createMessageReader } from "./framing.ts";
 import { getBrokerConnectTarget, type BrokerConnectTarget } from "./paths.ts";
 import { isMessage, isMessageControl, isMessageReceipt, isSessionInfo } from "./protocol.ts";
 import { getIntercomScopeId } from "../config.ts";
+import { envRenamed } from "../env-compat.ts";
 import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE, type DeliveryDetails } from "../types.ts";
 import type {
   Attachment,
@@ -44,12 +45,12 @@ function toError(error: unknown): Error {
 }
 
 function getLivenessIntervalMs(): number {
-  const raw = Number.parseInt(process.env.PI_INTERCOM_LIVENESS_INTERVAL_MS ?? "", 10);
+  const raw = Number.parseInt(envRenamed("GENTLE_INTERCOM_LIVENESS_INTERVAL_MS", "PI_INTERCOM_LIVENESS_INTERVAL_MS") ?? "", 10);
   return Number.isSafeInteger(raw) && raw > 0 ? raw : 30_000;
 }
 
 function getLivenessTimeoutMs(): number {
-  const raw = Number.parseInt(process.env.PI_INTERCOM_LIVENESS_TIMEOUT_MS ?? "", 10);
+  const raw = Number.parseInt(envRenamed("GENTLE_INTERCOM_LIVENESS_TIMEOUT_MS", "PI_INTERCOM_LIVENESS_TIMEOUT_MS") ?? "", 10);
   return Number.isSafeInteger(raw) && raw > 0 ? Math.min(raw, getLivenessIntervalMs()) : 5_000;
 }
 

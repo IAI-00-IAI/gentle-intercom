@@ -1,4 +1,5 @@
 import type { CrossMachineOrigin } from "./types.ts";
+import { envRenamed } from "./env-compat.ts";
 
 export type { CrossMachineOrigin } from "./types.ts";
 
@@ -42,7 +43,7 @@ export function resolveOrigin(
   excludeSessionId?: string | null,
   env: NodeJS.ProcessEnv = process.env,
 ): CrossMachineOrigin {
-  const envSessionId = env.PI_INTERCOM_SESSION_ID?.trim() || env.PI_SESSION_ID?.trim();
+  const envSessionId = envRenamed("GENTLE_INTERCOM_SESSION_ID", "PI_INTERCOM_SESSION_ID", env) || env.PI_SESSION_ID?.trim();
   const named = envSessionId
     ? []
     : sessions.filter((session) => session.id !== excludeSessionId && !session.runtimeFallbackAlias && session.name?.toLowerCase() === fallbackName.toLowerCase());

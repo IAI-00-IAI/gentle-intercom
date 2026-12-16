@@ -21,8 +21,8 @@ process.env.HOME = sharedHomeDir;
 process.env.USERPROFILE = sharedHomeDir;
 // The broker location derives from the agent dir; a host Pi session must never be touched.
 process.env.PI_CODING_AGENT_DIR = runtimeAgentDir;
-delete process.env.PI_INTERCOM_SCOPE_ID;
-delete process.env.PI_INTERCOM_SESSION_ID;
+delete process.env.GENTLE_INTERCOM_SCOPE_ID;
+delete process.env.GENTLE_INTERCOM_SESSION_ID;
 delete process.env.PI_SUBAGENT_ORCHESTRATOR_TARGET;
 delete process.env.PI_SUBAGENT_ORCHESTRATOR_SESSION_ID;
 process.on("exit", () => {

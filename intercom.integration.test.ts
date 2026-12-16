@@ -26,8 +26,8 @@ const repoDir = process.cwd();
 const childEnvKeys = [
   "PI_SUBAGENT_ORCHESTRATOR_TARGET",
   "PI_SUBAGENT_ORCHESTRATOR_SESSION_ID",
-  "PI_INTERCOM_SESSION_ID",
-  "PI_INTERCOM_NAME_POLL_MS",
+  "GENTLE_INTERCOM_SESSION_ID",
+  "GENTLE_INTERCOM_NAME_POLL_MS",
   "PI_SUBAGENT_RUN_ID",
   "PI_SUBAGENT_CHILD_AGENT",
   "PI_SUBAGENT_CHILD_INDEX",
@@ -99,7 +99,7 @@ async function withEnv<T>(name: string, value: string | undefined, fn: () => T |
 }
 
 function withIntercomScope<T>(scopeId: string | undefined, fn: () => T | Promise<T>): Promise<T> {
-  return withEnv("PI_INTERCOM_SCOPE_ID", scopeId, fn);
+  return withEnv("GENTLE_INTERCOM_SCOPE_ID", scopeId, fn);
 }
 
 // Twelve markers, and the reason is a night of counting: a wait that expires says nothing
@@ -292,8 +292,8 @@ async function withChildOrchestratorEnv<T>(metadata: {
   }
   if (metadata.orchestratorTarget !== undefined) process.env.PI_SUBAGENT_ORCHESTRATOR_TARGET = metadata.orchestratorTarget;
   if (metadata.orchestratorSessionId !== undefined) process.env.PI_SUBAGENT_ORCHESTRATOR_SESSION_ID = metadata.orchestratorSessionId;
-  if (metadata.inheritedIntercomSessionId !== undefined) process.env.PI_INTERCOM_SESSION_ID = metadata.inheritedIntercomSessionId;
-  if (metadata.namePollMs !== undefined) process.env.PI_INTERCOM_NAME_POLL_MS = metadata.namePollMs;
+  if (metadata.inheritedIntercomSessionId !== undefined) process.env.GENTLE_INTERCOM_SESSION_ID = metadata.inheritedIntercomSessionId;
+  if (metadata.namePollMs !== undefined) process.env.GENTLE_INTERCOM_NAME_POLL_MS = metadata.namePollMs;
   if (metadata.runId !== undefined) process.env.PI_SUBAGENT_RUN_ID = metadata.runId;
   if (metadata.agent !== undefined) process.env.PI_SUBAGENT_CHILD_AGENT = metadata.agent;
   if (metadata.index !== undefined) process.env.PI_SUBAGENT_CHILD_INDEX = metadata.index;
@@ -487,8 +487,8 @@ test("opt-in TCP broker requires endpoint state and evicts silent clients", { co
       HOME: agentDir,
       USERPROFILE: agentDir,
       PI_CODING_AGENT_DIR: agentDir,
-      PI_INTERCOM_TRANSPORT: "tcp",
-      PI_INTERCOM_LIVENESS_SWEEP_MS: "50",
+      GENTLE_INTERCOM_TRANSPORT: "tcp",
+      GENTLE_INTERCOM_LIVENESS_SWEEP_MS: "50",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -839,7 +839,7 @@ async function withConfirmSendEnabled<T>(fn: () => T | Promise<T>): Promise<T> {
 }
 
 function withAskTimeoutMs<T>(timeoutMs: number, fn: () => T | Promise<T>): Promise<T> {
-  return withEnv("PI_INTERCOM_ASK_TIMEOUT_MS", String(timeoutMs), fn);
+  return withEnv("GENTLE_INTERCOM_ASK_TIMEOUT_MS", String(timeoutMs), fn);
 }
 
 async function waitForSessionId(client: InstanceType<typeof IntercomClient>, sessionId: string): Promise<SessionInfo> {
@@ -1300,7 +1300,7 @@ test("broker rejects changed message content after a rebound exact-target failur
 test("broker reports socket delivery only after a receipt-promising receiver confirms it", { concurrency: false }, async () => {
   const { default: piIntercomExtension } = await import("./index.ts");
   const { createMessageReader } = await import("./broker/framing.ts");
-  const { planner, orchestrator, cleanup } = await withEnv("PI_INTERCOM_RECEIPT_TIMEOUT_MS", "300", setupClients);
+  const { planner, orchestrator, cleanup } = await withEnv("GENTLE_INTERCOM_RECEIPT_TIMEOUT_MS", "300", setupClients);
   const silent = await connectRawRegistered("silent-receiver", "silent-receiver", { acknowledgesReceipts: true });
   const closing = await connectRawRegistered("closing-receiver", "closing-receiver", { acknowledgesReceipts: true });
   const sender = await connectRawRegistered("stalled-sender", "stalled-sender");
@@ -1358,13 +1358,13 @@ test("broker reports socket delivery only after a receipt-promising receiver con
 });
 
 test("broker keeps a silent local socket registered until it closes", { concurrency: false }, async () => {
-  const { planner, cleanup } = await withEnv("PI_INTERCOM_LIVENESS_SWEEP_MS", "50", setupClients);
+  const { planner, cleanup } = await withEnv("GENTLE_INTERCOM_LIVENESS_SWEEP_MS", "50", setupClients);
   const silent = await connectRawRegistered("silent-heartbeat", "silent-heartbeat", { livenessIntervalMs: 100 });
   const legacy = await connectRawRegistered("no-heartbeat-promise", "no-heartbeat-promise");
   const heartbeating = new IntercomClient();
 
   try {
-    await withEnv("PI_INTERCOM_LIVENESS_INTERVAL_MS", "200", () => heartbeating.connect({
+    await withEnv("GENTLE_INTERCOM_LIVENESS_INTERVAL_MS", "200", () => heartbeating.connect({
       name: "heartbeating", cwd: repoDir, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now(),
     }));
     // Simulate an event-loop-blocked client: its socket stays open but sends no
@@ -2277,9 +2277,9 @@ test("ask to an exact disconnected name is not hijacked by a longer connected na
 test("extension can pin a restart-stable intercom session id", { concurrency: false }, async () => {
   const { planner, cleanup } = await setupClients();
   const { default: piIntercomExtension } = await import("./index.ts");
-  const previousStableId = process.env.PI_INTERCOM_STABLE_ID;
-  const previousPublishedId = process.env.PI_INTERCOM_SESSION_ID;
-  process.env.PI_INTERCOM_STABLE_ID = "pinned-worker-session";
+  const previousStableId = process.env.GENTLE_INTERCOM_STABLE_ID;
+  const previousPublishedId = process.env.GENTLE_INTERCOM_SESSION_ID;
+  process.env.GENTLE_INTERCOM_STABLE_ID = "pinned-worker-session";
   const harness = createExtensionHarness("pinned-worker", { sessionId: "transient-pi-session" });
 
   try {
@@ -2287,13 +2287,13 @@ test("extension can pin a restart-stable intercom session id", { concurrency: fa
     await harness.emitLifecycle("session_start");
     const session = await waitForSessionId(planner, "pinned-worker-session");
     assert.equal(session.name, "pinned-worker");
-    assert.equal(process.env.PI_INTERCOM_SESSION_ID, "pinned-worker-session");
+    assert.equal(process.env.GENTLE_INTERCOM_SESSION_ID, "pinned-worker-session");
     await harness.emitLifecycle("session_shutdown");
   } finally {
-    if (previousStableId === undefined) delete process.env.PI_INTERCOM_STABLE_ID;
-    else process.env.PI_INTERCOM_STABLE_ID = previousStableId;
-    if (previousPublishedId === undefined) delete process.env.PI_INTERCOM_SESSION_ID;
-    else process.env.PI_INTERCOM_SESSION_ID = previousPublishedId;
+    if (previousStableId === undefined) delete process.env.GENTLE_INTERCOM_STABLE_ID;
+    else process.env.GENTLE_INTERCOM_STABLE_ID = previousStableId;
+    if (previousPublishedId === undefined) delete process.env.GENTLE_INTERCOM_SESSION_ID;
+    else process.env.GENTLE_INTERCOM_SESSION_ID = previousPublishedId;
     await cleanup();
   }
 });
@@ -2301,9 +2301,9 @@ test("extension can pin a restart-stable intercom session id", { concurrency: fa
 test("a session identity claim sets the intercom id and keeps the readable session name", { concurrency: false }, async () => {
   const { planner, cleanup } = await setupClients();
   const { default: piIntercomExtension } = await import("./index.ts");
-  const previousStableId = process.env.PI_INTERCOM_STABLE_ID;
-  const previousPublishedId = process.env.PI_INTERCOM_SESSION_ID;
-  process.env.PI_INTERCOM_STABLE_ID = "process-wide-id";
+  const previousStableId = process.env.GENTLE_INTERCOM_STABLE_ID;
+  const previousPublishedId = process.env.GENTLE_INTERCOM_SESSION_ID;
+  process.env.GENTLE_INTERCOM_STABLE_ID = "process-wide-id";
   const harness = createExtensionHarness("worker: fix auth refresh", { sessionId: "transient-pi-session" });
   harness.pi.events.on(INTERCOM_SESSION_IDENTITY_EVENT, (request) => {
     (request as IntercomSessionIdentityRequestV1).claim(" subagent-worker-run1-1 ");
@@ -2316,10 +2316,10 @@ test("a session identity claim sets the intercom id and keeps the readable sessi
     assert.equal(session.name, "worker: fix auth refresh");
     await harness.emitLifecycle("session_shutdown");
   } finally {
-    if (previousStableId === undefined) delete process.env.PI_INTERCOM_STABLE_ID;
-    else process.env.PI_INTERCOM_STABLE_ID = previousStableId;
-    if (previousPublishedId === undefined) delete process.env.PI_INTERCOM_SESSION_ID;
-    else process.env.PI_INTERCOM_SESSION_ID = previousPublishedId;
+    if (previousStableId === undefined) delete process.env.GENTLE_INTERCOM_STABLE_ID;
+    else process.env.GENTLE_INTERCOM_STABLE_ID = previousStableId;
+    if (previousPublishedId === undefined) delete process.env.GENTLE_INTERCOM_SESSION_ID;
+    else process.env.GENTLE_INTERCOM_SESSION_ID = previousPublishedId;
     await cleanup();
   }
 });
@@ -4767,8 +4767,8 @@ test("broker removes a pending ask record after asker cancellation", { concurren
 });
 
 test("broker removes a pending ask record during timeout pruning", { concurrency: false }, async () => {
-  const previousTimeout = process.env.PI_INTERCOM_ASK_TIMEOUT_MS;
-  process.env.PI_INTERCOM_ASK_TIMEOUT_MS = "50";
+  const previousTimeout = process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS;
+  process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS = "50";
   const { planner, orchestrator, cleanup } = await setupClients();
   const askId = "pending-record-timeout-ask";
 
@@ -4786,9 +4786,9 @@ test("broker removes a pending ask record during timeout pruning", { concurrency
     assert.equal(existsSync(pendingAskRecordPath(askId)), false);
   } finally {
     if (previousTimeout === undefined) {
-      delete process.env.PI_INTERCOM_ASK_TIMEOUT_MS;
+      delete process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS;
     } else {
-      process.env.PI_INTERCOM_ASK_TIMEOUT_MS = previousTimeout;
+      process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS = previousTimeout;
     }
     await cleanup();
   }
@@ -4917,8 +4917,8 @@ test("failed replies do not clear broker mutual-ask edges", { concurrency: false
 });
 
 test("regular intercom ask timeout reports message id and delivery state", { concurrency: false }, async () => {
-  const previousTimeout = process.env.PI_INTERCOM_ASK_TIMEOUT_MS;
-  process.env.PI_INTERCOM_ASK_TIMEOUT_MS = "50";
+  const previousTimeout = process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS;
+  process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS = "50";
   const { default: piIntercomExtension } = await import("./index.ts");
   const { planner, cleanup } = await setupClients();
   const senderHarness = createExtensionHarness("timeout-worker", { sessionId: "session-timeout-worker" });
@@ -4942,9 +4942,9 @@ test("regular intercom ask timeout reports message id and delivery state", { con
     assert.equal(receiverHarness.sentMessages.length, 1);
   } finally {
     if (previousTimeout === undefined) {
-      delete process.env.PI_INTERCOM_ASK_TIMEOUT_MS;
+      delete process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS;
     } else {
-      process.env.PI_INTERCOM_ASK_TIMEOUT_MS = previousTimeout;
+      process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS = previousTimeout;
     }
     await senderHarness.emitLifecycle("session_shutdown");
     await receiverHarness.emitLifecycle("session_shutdown");

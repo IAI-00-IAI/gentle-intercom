@@ -116,10 +116,12 @@ test("spawnBrokerIfNeeded includes stderr from default broker startup failures",
       // so a module missing from this list fails as ERR_MODULE_NOT_FOUND rather than as
       // the startup failure this test is about. `process-identity.ts` was missing before
       // capability negotiation existed; `capabilities.ts` joined when spawn began reading
-      // what a peer announces.
+      // what a peer announces; `env-compat.ts` joined when paths.ts began reading the
+      // renamed environment variables.
       for (const fileName of ["spawn.ts", "framing.ts", "paths.ts", "process-identity.ts", "capabilities.ts"]) {
       cpSync(path.join(sourceDir, fileName), path.join(brokerDir, fileName));
     }
+    cpSync(path.join(sourceDir, "..", "env-compat.ts"), path.join(extensionDir, "env-compat.ts"));
 
     process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
     const moduleUrl = `${pathToFileURL(path.join(brokerDir, "spawn.ts")).href}?case=${Date.now()}`;

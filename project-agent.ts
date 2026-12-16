@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "child_process";
 import { realpathSync, statSync } from "fs";
 import { basename, resolve } from "path";
 import type { ProjectPlacement } from "./config.ts";
+import { envRenamed } from "./env-compat.ts";
 import { sameCwd } from "./cwd.ts";
 import type { SessionInfo } from "./types.ts";
 
@@ -239,7 +240,7 @@ export function resolveTargetInCwd(input: {
 }
 
 function projectCommand(): string {
-  return process.env.PI_INTERCOM_PI_BIN?.trim() || process.env.PI_BIN?.trim() || "pi";
+  return envRenamed("GENTLE_INTERCOM_PI_BIN", "PI_INTERCOM_PI_BIN") || process.env.PI_BIN?.trim() || "pi";
 }
 
 /** Open a Pi pane for a project in whichever Herdr hosts this session. `placement` applies to the Herdr app only. */

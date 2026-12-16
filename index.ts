@@ -16,6 +16,7 @@ import { HandoverPicker, type HandoverPickerResult, type RemoteSessionLister } f
 import { ComposeOverlay, type ComposeResult } from "./ui/compose.ts";
 import { InlineMessageComponent } from "./ui/inline-message.ts";
 import { getAskTimeoutMs, getIntercomScopeId, loadConfig, setIntercomScopeId, type IntercomConfig, type ToolExposure } from "./config.ts";
+import { envRenamed } from "./env-compat.ts";
 import { EXTENSION_BUS_FEATURE } from "./types.ts";
 import type { Attachment, BrokerMessage, Message, MessageControl, MessageReceiptStatus, SessionInfo, SessionRegistration } from "./types.ts";
 import {
@@ -61,9 +62,12 @@ const INBOUND_MESSAGE_DEDUPE_RETENTION_MS = 60 * 60 * 1000;
 const DEFAULT_UNNAMED_SESSION_ALIAS_PREFIX = "subagent-chat";
 const SUBAGENT_ORCHESTRATOR_TARGET_ENV = "PI_SUBAGENT_ORCHESTRATOR_TARGET";
 const SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV = "PI_SUBAGENT_ORCHESTRATOR_SESSION_ID";
-const INTERCOM_SESSION_ID_ENV = "PI_INTERCOM_SESSION_ID";
-const STABLE_INTERCOM_SESSION_ID_ENV = "PI_INTERCOM_STABLE_ID";
-const NAME_POLL_MS_ENV = "PI_INTERCOM_NAME_POLL_MS";
+const INTERCOM_SESSION_ID_ENV = "GENTLE_INTERCOM_SESSION_ID";
+const LEGACY_INTERCOM_SESSION_ID_ENV = "PI_INTERCOM_SESSION_ID";
+const STABLE_INTERCOM_SESSION_ID_ENV = "GENTLE_INTERCOM_STABLE_ID";
+const LEGACY_STABLE_INTERCOM_SESSION_ID_ENV = "PI_INTERCOM_STABLE_ID";
+const NAME_POLL_MS_ENV = "GENTLE_INTERCOM_NAME_POLL_MS";
+const LEGACY_NAME_POLL_MS_ENV = "PI_INTERCOM_NAME_POLL_MS";
 const SUBAGENT_RUN_ID_ENV = "PI_SUBAGENT_RUN_ID";
 const SUBAGENT_CHILD_AGENT_ENV = "PI_SUBAGENT_CHILD_AGENT";
 const SUBAGENT_CHILD_INDEX_ENV = "PI_SUBAGENT_CHILD_INDEX";
@@ -275,7 +279,7 @@ function formatAttachments(attachments: Attachment[]): string {
 function readChildOrchestratorMetadata(): ChildOrchestratorMetadata | null {
   const orchestratorTarget = process.env[SUBAGENT_ORCHESTRATOR_TARGET_ENV]?.trim();
   const orchestratorSessionId = process.env[SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV]?.trim()
-    || process.env[INTERCOM_SESSION_ID_ENV]?.trim();
+    || envRenamed(INTERCOM_SESSION_ID_ENV, LEGACY_INTERCOM_SESSION_ID_ENV);
   const runId = process.env[SUBAGENT_RUN_ID_ENV]?.trim();
   const agent = process.env[SUBAGENT_CHILD_AGENT_ENV]?.trim();
   const index = process.env[SUBAGENT_CHILD_INDEX_ENV]?.trim();
@@ -639,7 +643,7 @@ function buildPresenceIdentity(pi: ExtensionAPI, sessionId: string): { name: str
   };
 }
 function resolveConfiguredIntercomSessionId(piSessionId: string, config: IntercomConfig): string {
-  return process.env[STABLE_INTERCOM_SESSION_ID_ENV]?.trim() || config.stableId || piSessionId;
+  return envRenamed(STABLE_INTERCOM_SESSION_ID_ENV, LEGACY_STABLE_INTERCOM_SESSION_ID_ENV) || config.stableId || piSessionId;
 }
 // The tmux pane id (e.g. "%212") the session was launched in. $TMUX_PANE is
 // inherited at process start and immutable for the lifetime — moving the pane
@@ -721,7 +725,7 @@ function formatInboundDeliveryMetadata(message: Message): string {
   return parts.join(" · ");
 }
 function getNamePollMs(): number {
-  const configured = process.env[NAME_POLL_MS_ENV];
+  const configured = envRenamed(NAME_POLL_MS_ENV, LEGACY_NAME_POLL_MS_ENV);
   if (configured !== undefined) {
     const value = Number(configured);
     if (Number.isFinite(value) && value > 0) {
@@ -1972,7 +1976,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     if (sessionHeldBlocked || !getLiveContext(ctx, generation)) return;
     sessionHeldBlocked = true;
     sessionHeldSinceMs = Date.now();
-    const message = `Intercom is offline: session id ${currentIntercomSessionId} is held by process ${error.holder.pid} in ${error.holder.cwd}. Close that session and run /reload, or give this session its own PI_INTERCOM_STABLE_ID.`;
+    const message = `Intercom is offline: session id ${currentIntercomSessionId} is held by process ${error.holder.pid} in ${error.holder.cwd}. Close that session and run /reload, or give this session its own GENTLE_INTERCOM_STABLE_ID.`;
     notifyIfLive(ctx, message, "warning", generation);
     pi.appendEntry("intercom_session_held", {
       sessionId: currentIntercomSessionId,

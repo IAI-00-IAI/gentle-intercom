@@ -4,30 +4,37 @@ import { hostname } from "os";
 import { getIntercomDirPath } from "./broker/paths.ts";
 import { readPeerLevels, type PeerLevelEntry } from "./broker/peer-levels.ts";
 import { defaultMachineName } from "./cross-machine-envelope.ts";
+import { envRenamed } from "./env-compat.ts";
 
 const DEFAULT_ASK_TIMEOUT_MS = 10 * 60 * 1000;
-const INTERCOM_SCOPE_ID_ENV = "PI_INTERCOM_SCOPE_ID";
+const INTERCOM_SCOPE_ID_ENV = "GENTLE_INTERCOM_SCOPE_ID";
+const LEGACY_INTERCOM_SCOPE_ID_ENV = "PI_INTERCOM_SCOPE_ID";
+const ASK_TIMEOUT_MS_ENV = "GENTLE_INTERCOM_ASK_TIMEOUT_MS";
+const LEGACY_ASK_TIMEOUT_MS_ENV = "PI_INTERCOM_ASK_TIMEOUT_MS";
 
 export function getAskTimeoutMs(): number {
-  const raw = process.env.PI_INTERCOM_ASK_TIMEOUT_MS;
-  if (raw === undefined || raw.trim() === "") {
+  const raw = envRenamed(ASK_TIMEOUT_MS_ENV, LEGACY_ASK_TIMEOUT_MS_ENV);
+  if (raw === undefined || raw === "") {
     return DEFAULT_ASK_TIMEOUT_MS;
   }
 
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new Error("PI_INTERCOM_ASK_TIMEOUT_MS must be a positive integer number of milliseconds");
+    throw new Error(`${ASK_TIMEOUT_MS_ENV} must be a positive integer number of milliseconds`);
   }
   return value;
 }
 
 export function getIntercomScopeId(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const scopeId = env[INTERCOM_SCOPE_ID_ENV]?.trim();
+  const scopeId = envRenamed(INTERCOM_SCOPE_ID_ENV, LEGACY_INTERCOM_SCOPE_ID_ENV, env);
   return scopeId ? scopeId : undefined;
 }
 
 /** Sets this process's broker routing scope. Children launched afterwards inherit it. */
 export function setIntercomScopeId(scopeId: string | undefined): void {
+  // The legacy name goes too: the reader falls back to it whenever the new one is
+  // absent, so a value set before the rename would outlive a deliberate pool switch.
+  delete process.env[LEGACY_INTERCOM_SCOPE_ID_ENV];
   if (scopeId) process.env[INTERCOM_SCOPE_ID_ENV] = scopeId;
   else delete process.env[INTERCOM_SCOPE_ID_ENV];
 }

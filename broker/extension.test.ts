@@ -67,14 +67,14 @@ async function startBroker(agentDir: string): Promise<ChildProcessWithoutNullStr
 }
 
 async function withIntercomScope<T>(scopeId: string | undefined, fn: () => T | Promise<T>): Promise<T> {
-  const previous = process.env.PI_INTERCOM_SCOPE_ID;
-  if (scopeId === undefined) delete process.env.PI_INTERCOM_SCOPE_ID;
-  else process.env.PI_INTERCOM_SCOPE_ID = scopeId;
+  const previous = process.env.GENTLE_INTERCOM_SCOPE_ID;
+  if (scopeId === undefined) delete process.env.GENTLE_INTERCOM_SCOPE_ID;
+  else process.env.GENTLE_INTERCOM_SCOPE_ID = scopeId;
   try {
     return await fn();
   } finally {
-    if (previous === undefined) delete process.env.PI_INTERCOM_SCOPE_ID;
-    else process.env.PI_INTERCOM_SCOPE_ID = previous;
+    if (previous === undefined) delete process.env.GENTLE_INTERCOM_SCOPE_ID;
+    else process.env.GENTLE_INTERCOM_SCOPE_ID = previous;
   }
 }
 

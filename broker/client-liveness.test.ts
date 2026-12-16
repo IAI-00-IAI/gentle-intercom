@@ -33,8 +33,8 @@ const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 process.env.HOME = homeDir;
 process.env.USERPROFILE = homeDir;
 if (runtimeAgentDir) process.env.PI_CODING_AGENT_DIR = runtimeAgentDir;
-process.env.PI_INTERCOM_LIVENESS_INTERVAL_MS = "100";
-process.env.PI_INTERCOM_LIVENESS_TIMEOUT_MS = "200";
+process.env.GENTLE_INTERCOM_LIVENESS_INTERVAL_MS = "100";
+process.env.GENTLE_INTERCOM_LIVENESS_TIMEOUT_MS = "200";
 
 test.after(() => {
   process.env.HOME = previousHome;
