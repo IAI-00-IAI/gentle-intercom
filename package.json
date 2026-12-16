@@ -1,7 +1,7 @@
 {
   "name": "gentle-intercom",
   "version": "0.20.6",
-  "description": "Extension that gives a session an intercom tool and a broker that routes messages to other sessions by name or id. Federation is the same tool with a peer-qualified address, so an agent can ask a session on another machine and receive the answer.",
+  "description": "Federated agent-to-agent channel for Pi sessions: send, ask and reply across machines, with the broker, the CLI and the roster.",
   "keywords": [
     "pi-package",
     "pi-extension",
@@ -14,7 +14,10 @@
     "gentle-pi",
     "session-dashboard",
     "developer-tools",
-    "mobile"
+    "mobile",
+    "gentle-shell-package",
+    "gentle-hub-project",
+    "gentle-shell-extension"
   ],
   "homepage": "https://github.com/IAI-00-IAI/gentle-intercom#readme",
   "repository": {
@@ -65,20 +68,6 @@
   "scripts": {
     "test": "tsx --test env-compat.test.ts handover.test.ts herdr-location.test.ts cross-machine-envelope.test.ts cross-machine-discovery.test.ts cross-machine-transport.test.ts cross-machine-integration.test.ts cli.test.ts broker/cross-machine-provenance.test.ts broker/client.test.ts broker/client-liveness.test.ts broker/extension.test.ts broker/framing.test.ts broker/paths.test.ts broker/runtime-claim.test.ts broker/spawn.test.ts config.test.ts tool-exposure.test.ts cwd.test.ts format-context.test.ts project-agent.test.ts reply-tracker.test.ts intercom.integration.test.ts human-priority.pi.test.ts test/inline-message.test.ts test/overlay-width.test.ts test/handover-picker.test.ts"
   },
-  "keywords": [
-    "pi-package",
-    "pi-extension",
-    "pi-coding-agent",
-    "pi",
-    "remote-control",
-    "remote-agent",
-    "companion",
-    "gentle-shell",
-    "gentle-pi",
-    "session-dashboard",
-    "developer-tools",
-    "mobile"
-  ],
   "pi": {
     "extensions": [
       "./index.ts"
@@ -102,12 +91,7 @@
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
-  "description": "Federated agent-to-agent channel for Pi sessions: send, ask and reply across machines, with the broker, the CLI and the roster.",
   "engines": {
     "node": ">=20.6.0"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/IAI-00-IAI/gentle-intercom.git"
   }
 }
