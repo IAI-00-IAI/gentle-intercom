@@ -24,6 +24,31 @@ failure_mode: "If the fixtures in broker/negotiation.test.ts are ever replaced b
 
 # Capability negotiation and wake
 
+## Status update, 2026-12-19
+
+**The code moved past this handoff on the same day it was written**, and the
+documents below describe the pre-22:03 tree:
+
+- **The gates ARE wired** — `index.ts:1648` calls `decideWake`
+  (origin → destination → session), landed `d33d411`/`df66243`/`200644f`.
+  The `deliverAs: "steer"` at index.ts:1710 is the Pi < 1.2.0 idle-wake
+  fallback, outside the gates by design.
+- **The reader no longer refuses by equality** — `isBrokerHealthOkMessage`
+  went from `=== 1` to `typeof version === "number"` in `200644f`, 48 minutes
+  after my test pinned the opposite. That test was wrong and is now inverted:
+  the reader accepts a newer numeric version; N3 is about **we still announce
+  1** (`capabilities.test.ts:38`), not about refusing a peer's version.
+- **`negotiate`/`readCapabilities` exist for real** in `broker/capabilities.ts`;
+  my tests now import the real module instead of a local reimplementation.
+- **Gap noted by SOFY**: `negotiate()` and `peerCapabilitiesFor()` exist and
+  are tested, but **no consumer calls them** — the wake chain does not consult
+  capabilities yet.
+- **The protocol document is being rewritten by SOFY** (its owner), with
+  ORQ's `b603662` kept as reference.
+
+18 tests, all passing (was 15; the 3 added cover a capability we do not
+announce, `readCapabilities` on an unusable list, and N3 as our own version).
+
 ## The four cases ORQ asked for, plus three
 
 `broker/negotiation.test.ts` — 11 tests, `npx tsx --test broker/negotiation.test.ts`.
