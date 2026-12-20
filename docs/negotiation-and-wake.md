@@ -8,9 +8,11 @@ status: current
 author: "process:sofy-session-01a2117c"
 generated:
   by: "process:sofy-session-01a2117c"
-  at: "2026-12-20"
-source:
-  - "gentle-intercom @ f6da68a, read and measured on the development host"
+  at: "2026-12-20T11:19:07+01:00"
+sources:
+  - id: gentle-intercom-f6da68a
+    resource: "gentle-intercom @ f6da68a"
+    title: "The tree this contract was read and measured on"
 supersedes: "the provisional text by ORQ at b603662, kept verbatim in docs/negotiation-and-wake.reference-orq.md"
 ---
 
