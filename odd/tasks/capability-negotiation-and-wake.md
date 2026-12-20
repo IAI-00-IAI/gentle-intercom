@@ -1,6 +1,6 @@
 # Capability negotiation and the wake decision — implementation
 
-Owner: SOFY. Contract written by ORQ at `docs/negotiation-and-wake.md` (`b603662`).
+Owner: SOFY. Contract is SOFY's at `docs/negotiation-and-wake.md` (supersedes ORQ's provisional text `b603662`, kept verbatim as `docs/negotiation-and-wake.reference-orq.md`).
 This file tracks the work, not the contract; where they disagree, the contract wins.
 
 ## Specs
