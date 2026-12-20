@@ -88,6 +88,13 @@ interface InboundMessageEntry {
   message: Message;
   replyCommand?: string;
   bodyText: string;
+  /**
+   * Set by the local subagent relay (`deliverLocalSubagentRelayMessage`). It is
+   * not a peer: there is no broker and no peer entry. Its destination gate is
+   * write by construction — asking a user to list internal names in peerLevels
+   * would turn their own relay into something they can revoke.
+   */
+  localRelay?: boolean;
 }
 
 interface DeliveryTarget {
@@ -1647,7 +1654,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     try {
       wakeDecision = decideWake({
         wakeRequested: !entry.message.noWake,
-        peerLevel: levelFor(peerName, config.peerLevels),
+        peerLevel: entry.localRelay ? "write" : levelFor(peerName, config.peerLevels),
         // Read before deciding, because whether a turn is running changes what the level
         // means: `read` protects a running turn from being cut, and has nothing to say
         // about waking a session that is doing nothing.
@@ -1695,19 +1702,23 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         display: true,
         details: deliveredEntry,
       },
-      startTurn ? { triggerTurn: true } : trigger ? undefined : { deliverAs: "steer" }
+      // A denied wake must never interrupt. `steer` is for the permitted case
+      // only: busy with wake === true. On denial `triggerTurn: false` makes Pi
+      // defer the message to the end of the running turn (or append it when
+      // idle), so it is recorded and shown without cutting into a turn.
+      startTurn ? { triggerTurn: true }
+        : trigger ? undefined
+        : wakeDecision.wake ? { deliverAs: "steer" } : { triggerTurn: false }
     );
     // Pi before 1.2.0 skips before_agent_start for sendMessage({ triggerTurn: true }) turns (pi#5581),
     // so wake an idle session there with a user prompt that runs the normal prompt lifecycle.
-    if (!wakeWithTriggerTurn && triggerContext?.isIdle() && !isIdleWakePending(triggerContext.sessionManager)) {
+    // This branch is only the *mechanism* for that older Pi: whether to wake at all is the
+    // same decision (wantsWake: wakeDecision && shouldTriggerInboundMessage), applied above.
+    // Before 2930435 triggerContext only existed when trigger was true, so the gates held by
+    // accident; once the context is read unconditionally, the gate has to be asked for here.
+    if (!wakeWithTriggerTurn && wantsWake && triggerContext?.isIdle() && !isIdleWakePending(triggerContext.sessionManager)) {
       reserveIdleWake(triggerContext.sessionManager);
-      // Known limit, not a pending fix: this path wakes an idle session, and the three
-        // gates above do not cover it. Waking an idle session and cutting into a working
-        // run are two different intrusions with two different remedies, and
-        // `pi#5581` means this older path cannot take the same option. A peer therefore
-        // has one way to reawaken an idle session without passing the gates. It is
-        // written here so nobody reads integration where there is a boundary.
-        pi.sendUserMessage("New intercom message above.", { deliverAs: "steer" });
+      pi.sendUserMessage("New intercom message above.", { deliverAs: "steer" });
     }
     dbg(injectedMessage.id, "S10.INJECTED");
     emitMessageReceipt(injectedMessage.id, "injected");
@@ -2500,6 +2511,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         content: { text: messageText },
       },
       bodyText: messageText,
+      localRelay: true,
     }, "trigger", runtimeGeneration, true);
   }
   function recordSubagentDeliveryError(entryType: string, to: string, message: string, error: unknown): void {

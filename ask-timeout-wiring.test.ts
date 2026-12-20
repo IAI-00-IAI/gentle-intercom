@@ -173,10 +173,15 @@ test("a steer still steers a session that is not idle", () => {
     /const trigger = delivery === "trigger" && wantsWake;/,
     "the delivery label still decides between a plain message and a steer",
   );
+  // Four-way since 2026-12-19: a denied wake sends { triggerTurn: false }, never
+  // steer. `steer` is only for the permitted case (busy with wake === true).
+  const sendChoices = INDEX.slice(INDEX.indexOf("pi.sendMessage(", start));
+  assert.match(sendChoices, /startTurn \? \{ triggerTurn: true \}/, "idle wake still starts a turn");
+  assert.match(sendChoices, /: trigger \? undefined/, "a plain message stays plain");
   assert.match(
-    INDEX.slice(INDEX.indexOf("pi.sendMessage(", start)),
-    /startTurn \? \{ triggerTurn: true \} : trigger \? undefined : \{ deliverAs: "steer" \}/,
-    "and the three-way choice stays: wake, deliver plainly, or steer a running turn",
+    sendChoices,
+    /wakeDecision\.wake \? \{ deliverAs: "steer" \} : \{ triggerTurn: false \}/,
+    "steer only when wake is granted; a denied wake delivers without a turn",
   );
 });
 

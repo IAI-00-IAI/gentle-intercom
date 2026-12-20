@@ -3585,7 +3585,11 @@ test("a noWake send reaches an idle session without starting a turn", { concurre
 
     assert.equal((await planner.send(worker.id, { text: "Paused the job, no reply needed", noWake: true })).delivered, true);
     await waitForCondition(() => harness.sentMessages.length === 1, "no-wake message");
-    assert.deepEqual(harness.sentMessages[0]?.options, { deliverAs: "steer" });
+    // A denied wake says "no turn" explicitly instead of relying on how
+    // `steer` happens to behave when idle. The same option covers busy and
+    // idle (SOFY, 2026-12-19): Pi appends it when idle and defers it to the
+    // end of the turn when busy — shown either way, never an interruption.
+    assert.deepEqual(harness.sentMessages[0]?.options, { triggerTurn: false });
     assert.match(harness.sentMessages[0]?.message.content ?? "", /sent without waking you/);
     assert.deepEqual(harness.userMessages, []);
 
@@ -3603,6 +3607,96 @@ test("a noWake send reaches an idle session without starting a turn", { concurre
     await harness.emitLifecycle("session_shutdown");
     await cleanup();
   }
+});
+
+test("a denied wake must not steer into a busy session", { concurrency: false }, async () => {
+  // SOFY's reading, pinned before the fix: on the busy branch delivery is
+  // "steer", and `startTurn ? triggerTurn : trigger ? undefined : steer`
+  // still resolves to steer when a gate denies. So the destination gate
+  // cannot do its job for the case it exists for: a running turn.
+  const { default: piIntercomExtension } = await import("./index.ts");
+  const { planner, cleanup } = await setupClients();
+  const harness = createExtensionHarness("busy-no-wake", {
+    hasUI: true,
+    isIdle: () => false,
+    sessionId: "session-busy-no-wake",
+  });
+
+  try {
+    piIntercomExtension(harness.pi as never, "1.2.0");
+    await harness.emitLifecycle("session_start");
+    const worker = await waitForSessionByName(planner, "busy-no-wake");
+    await harness.emitLifecycle("agent_start");
+
+    assert.equal(
+      (await planner.send(worker.id, { text: "Paused the job, no reply needed", noWake: true })).delivered,
+      true,
+      "the message is still delivered: wake denied is not delivery denied",
+    );
+    await waitForCondition(() => harness.sentMessages.length === 1, "the message is recorded");
+    assert.deepEqual(
+      harness.sentMessages[0]?.options,
+      { triggerTurn: false },
+      "a denied wake must not interrupt a running turn",
+    );
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await cleanup();
+  }
+});
+
+test("a read-level peer cannot interrupt a busy session: destination gate", { concurrency: false }, async () => {
+  // The gate that exists for this case: `read` never interrupts. Without the
+  // fix, a denied wake still went out with steer and cut the turn anyway.
+  const { default: piIntercomExtension } = await import("./index.ts");
+  const { planner, cleanup } = await setupClients();
+  const harness = createExtensionHarness("busy-read-peer", {
+    hasUI: true,
+    isIdle: () => false,
+    sessionId: "session-busy-read-peer",
+  });
+
+  try {
+    piIntercomExtension(harness.pi as never, "1.2.0");
+    await harness.emitLifecycle("session_start");
+    const worker = await waitForSessionByName(planner, "busy-read-peer");
+    await harness.emitLifecycle("agent_start");
+
+    // planner is unlisted, and an unlisted peer is read by default.
+    assert.equal((await planner.send(worker.id, { text: "Wake up" })).delivered, true);
+    await waitForCondition(() => harness.sentMessages.length === 1, "the message is recorded");
+    assert.deepEqual(harness.sentMessages[0]?.options, { triggerTurn: false });
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await cleanup();
+  }
+});
+
+test("a write-level peer may still interrupt a busy session when it asks", { concurrency: false }, async () => {
+  // The permitted case, so the fix cannot quietly remove steering for everyone.
+  await withIntercomConfig({ peerLevels: [{ peer: "planner", level: "write" }] }, async () => {
+    const { default: piIntercomExtension } = await import("./index.ts");
+    const { planner, cleanup } = await setupClients();
+    const harness = createExtensionHarness("busy-write-peer", {
+      hasUI: true,
+      isIdle: () => false,
+      sessionId: "session-busy-write-peer",
+    });
+
+    try {
+      piIntercomExtension(harness.pi as never, "1.2.0");
+      await harness.emitLifecycle("session_start");
+      const worker = await waitForSessionByName(planner, "busy-write-peer");
+      await harness.emitLifecycle("agent_start");
+
+      assert.equal((await planner.send(worker.id, { text: "Wake up now" })).delivered, true);
+      await waitForCondition(() => harness.sentMessages.length === 1, "the message is sent");
+      assert.deepEqual(harness.sentMessages[0]?.options, { deliverAs: "steer" });
+    } finally {
+      await harness.emitLifecycle("session_shutdown");
+      await cleanup();
+    }
+  });
 });
 
 test("an idle wake sent by another extension covers intercom messages, and intercom's wake blocks theirs", { concurrency: false }, async () => {
@@ -3687,50 +3781,55 @@ test("broker rejects changed duplicate message IDs and replays identical sends w
 });
 
 test("busy interactive sessions steer same-sender messages in sequence order", { concurrency: false }, async () => {
-  const { default: piIntercomExtension } = await import("./index.ts");
-  const { planner, cleanup } = await setupClients();
-  let idle = false;
-  const harness = createExtensionHarness("sequence-worker", {
-    hasUI: true,
-    isIdle: () => idle,
-  });
-
-  try {
-    piIntercomExtension(harness.pi as never);
-    await harness.emitLifecycle("session_start");
-    const worker = await waitForSessionByName(planner, "sequence-worker");
-    await harness.emitLifecycle("agent_start");
-    const receipts = new Map<string, string[]>();
-    const unsubscribeReceipts = planner.onMessageReceipt((_from, receipt) => {
-      const statuses = receipts.get(receipt.messageId) ?? [];
-      statuses.push(receipt.status);
-      receipts.set(receipt.messageId, statuses);
+  // planner is unlisted by default => read, and read never interrupts a
+  // busy turn (destination gate). This test measures steering order, so
+  // the sender is given write explicitly rather than relying on the default.
+  await withIntercomConfig({ peerLevels: [{ peer: "planner", level: "write" }] }, async () => {
+    const { default: piIntercomExtension } = await import("./index.ts");
+    const { planner, cleanup } = await setupClients();
+    let idle = false;
+    const harness = createExtensionHarness("sequence-worker", {
+      hasUI: true,
+      isIdle: () => idle,
     });
 
-    assert.equal((await planner.send(worker.id, { messageId: "sequence-1", text: "First steered message" })).delivered, true);
-    assert.equal((await planner.send(worker.id, { messageId: "sequence-2", text: "Second steered message" })).delivered, true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(harness.sentMessages.length, 2);
-    assert.match(harness.sentMessages[0]?.message.content ?? "", /First steered message/);
-    assert.match(harness.sentMessages[1]?.message.content ?? "", /Second steered message/);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
-    assert.equal(harness.sentMessages[1]?.options?.deliverAs, "steer");
+    try {
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      const worker = await waitForSessionByName(planner, "sequence-worker");
+      await harness.emitLifecycle("agent_start");
+      const receipts = new Map<string, string[]>();
+      const unsubscribeReceipts = planner.onMessageReceipt((_from, receipt) => {
+        const statuses = receipts.get(receipt.messageId) ?? [];
+        statuses.push(receipt.status);
+        receipts.set(receipt.messageId, statuses);
+      });
 
-    idle = true;
-    await harness.emitLifecycle("agent_end");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(harness.sentMessages.length, 2, "steered messages must not be injected again at idle");
-    const firstDetails = harness.sentMessages[0]?.message.details as { message?: Message } | undefined;
-    const secondDetails = harness.sentMessages[1]?.message.details as { message?: Message } | undefined;
-    assert.equal(firstDetails?.message?.senderSequence, 1);
-    assert.equal(secondDetails?.message?.senderSequence, 2);
-    assert.deepEqual(receipts.get("sequence-1"), ["receiver_received", "acknowledged", "injected"]);
-    assert.deepEqual(receipts.get("sequence-2"), ["receiver_received", "acknowledged", "injected"]);
-    unsubscribeReceipts();
-  } finally {
-    await harness.emitLifecycle("session_shutdown");
-    await cleanup();
-  }
+      assert.equal((await planner.send(worker.id, { messageId: "sequence-1", text: "First steered message" })).delivered, true);
+      assert.equal((await planner.send(worker.id, { messageId: "sequence-2", text: "Second steered message" })).delivered, true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(harness.sentMessages.length, 2);
+      assert.match(harness.sentMessages[0]?.message.content ?? "", /First steered message/);
+      assert.match(harness.sentMessages[1]?.message.content ?? "", /Second steered message/);
+      assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
+      assert.equal(harness.sentMessages[1]?.options?.deliverAs, "steer");
+
+      idle = true;
+      await harness.emitLifecycle("agent_end");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(harness.sentMessages.length, 2, "steered messages must not be injected again at idle");
+      const firstDetails = harness.sentMessages[0]?.message.details as { message?: Message } | undefined;
+      const secondDetails = harness.sentMessages[1]?.message.details as { message?: Message } | undefined;
+      assert.equal(firstDetails?.message?.senderSequence, 1);
+      assert.equal(secondDetails?.message?.senderSequence, 2);
+      assert.deepEqual(receipts.get("sequence-1"), ["receiver_received", "acknowledged", "injected"]);
+      assert.deepEqual(receipts.get("sequence-2"), ["receiver_received", "acknowledged", "injected"]);
+      unsubscribeReceipts();
+    } finally {
+      await harness.emitLifecycle("session_shutdown");
+      await cleanup();
+    }
+  });
 });
 
 for (const outcome of ["success", "failure", "abort", "cancel"]) {
@@ -3855,23 +3954,28 @@ test("runtime replacement discards held inbound messages", { concurrency: false 
 });
 
 test("held inbound messages steer when an agent run is busy after compaction", { concurrency: false }, async () => {
-  const { default: piIntercomExtension } = await import("./index.ts");
-  const { planner, cleanup } = await setupClients();
-  const harness = createExtensionHarness("compact-busy", { hasUI: true, isIdle: () => false });
-  try {
-    piIntercomExtension(harness.pi as never);
-    await harness.emitLifecycle("session_start");
-    const target = await waitForSessionByName(planner, "compact-busy");
-    assert.equal((await planner.send(target.id, { messageId: "compact-busy-message", text: "Steer later" })).delivered, true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(harness.sentMessages.length, 0);
-    await harness.emitLifecycle("agent_start");
-    assert.equal(harness.sentMessages.length, 1);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
-  } finally {
-    await harness.emitLifecycle("session_shutdown");
-    await cleanup();
-  }
+  // planner is unlisted by default => read, and read never interrupts a
+  // busy turn (destination gate). This test measures steering order, so
+  // the sender is given write explicitly rather than relying on the default.
+  await withIntercomConfig({ peerLevels: [{ peer: "planner", level: "write" }] }, async () => {
+    const { default: piIntercomExtension } = await import("./index.ts");
+    const { planner, cleanup } = await setupClients();
+    const harness = createExtensionHarness("compact-busy", { hasUI: true, isIdle: () => false });
+    try {
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      const target = await waitForSessionByName(planner, "compact-busy");
+      assert.equal((await planner.send(target.id, { messageId: "compact-busy-message", text: "Steer later" })).delivered, true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(harness.sentMessages.length, 0);
+      await harness.emitLifecycle("agent_start");
+      assert.equal(harness.sentMessages.length, 1);
+      assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
+    } finally {
+      await harness.emitLifecycle("session_shutdown");
+      await cleanup();
+    }
+  });
 });
 
 test("human-first leaves non-UI sessions on the busy auto-reply path after compaction", { concurrency: false }, async () => {
@@ -3936,133 +4040,148 @@ test("human-first releases the next held peer only after the woken run starts", 
 });
 
 test("explicit cancel acknowledges that a steered inbound message may already be processed", { concurrency: false }, async () => {
-  const { default: piIntercomExtension } = await import("./index.ts");
-  const { planner, cleanup } = await setupClients();
-  let idle = false;
-  const harness = createExtensionHarness("cancel-worker", {
-    hasUI: true,
-    isIdle: () => idle,
-  });
-
-  try {
-    piIntercomExtension(harness.pi as never);
-    await harness.emitLifecycle("session_start");
-    const worker = await waitForSessionByName(planner, "cancel-worker");
-    await harness.emitLifecycle("agent_start");
-    const receipts: string[] = [];
-    const unsubscribeReceipts = planner.onMessageReceipt((_from, receipt) => {
-      if (receipt.messageId === "cancel-steered") receipts.push(receipt.status);
+  // planner is unlisted by default => read, and read never interrupts a
+  // busy turn (destination gate). This test measures steering order, so
+  // the sender is given write explicitly rather than relying on the default.
+  await withIntercomConfig({ peerLevels: [{ peer: "planner", level: "write" }] }, async () => {
+    const { default: piIntercomExtension } = await import("./index.ts");
+    const { planner, cleanup } = await setupClients();
+    let idle = false;
+    const harness = createExtensionHarness("cancel-worker", {
+      hasUI: true,
+      isIdle: () => idle,
     });
 
-    assert.equal((await planner.send(worker.id, { messageId: "cancel-steered", text: "Cancel after steering", expectsReply: true })).delivered, true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(harness.sentMessages.length, 1);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
-    assert.equal((await planner.cancelMessage("cancel-steered")).delivered, true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    try {
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      const worker = await waitForSessionByName(planner, "cancel-worker");
+      await harness.emitLifecycle("agent_start");
+      const receipts: string[] = [];
+      const unsubscribeReceipts = planner.onMessageReceipt((_from, receipt) => {
+        if (receipt.messageId === "cancel-steered") receipts.push(receipt.status);
+      });
 
-    idle = true;
-    await harness.emitLifecycle("agent_end");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal((await planner.send(worker.id, { messageId: "cancel-steered", text: "Cancel after steering" })).delivered, true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(harness.sentMessages.length, 1);
+      assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
+      assert.equal((await planner.cancelMessage("cancel-steered")).delivered, true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
 
-    assert.equal(harness.sentMessages.length, 1);
-    assert.deepEqual(receipts, ["receiver_received", "acknowledged", "injected", "cancellation_requested"]);
-    unsubscribeReceipts();
-  } finally {
-    await harness.emitLifecycle("session_shutdown");
-    await cleanup();
-  }
+      idle = true;
+      await harness.emitLifecycle("agent_end");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      assert.equal(harness.sentMessages.length, 1);
+      assert.deepEqual(receipts, ["receiver_received", "acknowledged", "injected", "cancellation_requested"]);
+      unsubscribeReceipts();
+    } finally {
+      await harness.emitLifecycle("session_shutdown");
+      await cleanup();
+    }
+  });
 });
 
 test("intercom cancel action requests cancellation for a sent message", { concurrency: false }, async () => {
-  const { default: piIntercomExtension } = await import("./index.ts");
-  const { planner, cleanup } = await setupClients();
-  let idle = false;
-  const senderHarness = createExtensionHarness("cancel-sender", { sessionId: "session-cancel-sender" });
-  const receiverHarness = createExtensionHarness("cancel-tool-worker", {
-    hasUI: true,
-    isIdle: () => idle,
-    sessionId: "session-cancel-tool-worker",
+  // cancel-sender is unlisted by default => read, and read never interrupts
+  // a busy turn (destination gate). This test measures the cancel path, so the
+  // sender is given write explicitly.
+  await withIntercomConfig({ peerLevels: [{ peer: "cancel-sender", level: "write" }] }, async () => {
+    const { default: piIntercomExtension } = await import("./index.ts");
+    const { planner, cleanup } = await setupClients();
+    let idle = false;
+    const senderHarness = createExtensionHarness("cancel-sender", { sessionId: "session-cancel-sender" });
+    const receiverHarness = createExtensionHarness("cancel-tool-worker", {
+      hasUI: true,
+      isIdle: () => idle,
+      sessionId: "session-cancel-tool-worker",
+    });
+
+    try {
+      piIntercomExtension(senderHarness.pi as never);
+      piIntercomExtension(receiverHarness.pi as never);
+      await senderHarness.emitLifecycle("session_start");
+      await receiverHarness.emitLifecycle("session_start");
+      await waitForSessionByName(planner, "cancel-tool-worker");
+      await receiverHarness.emitLifecycle("agent_start");
+      const intercomTool = senderHarness.tools.find((tool) => tool.name === "intercom")!;
+
+      const sendResult = await intercomTool.execute("send-before-cancel", { action: "send", to: "cancel-tool-worker", message: "Cancel this through the tool" }, new AbortController().signal, undefined, senderHarness.ctx);
+      const messageId = String(sendResult.details?.messageId);
+      assert.equal(sendResult.details?.delivered, true);
+      assert.notEqual(messageId, "undefined");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(receiverHarness.sentMessages.length, 1);
+      assert.equal(receiverHarness.sentMessages[0]?.options?.deliverAs, "steer");
+
+      const cancelResult = await intercomTool.execute("cancel-message", { action: "cancel", messageId }, new AbortController().signal, undefined, senderHarness.ctx);
+      assert.equal(cancelResult.details?.delivered, true);
+      assert.match(cancelResult.content[0]?.text ?? "", /Cancellation requested/);
+
+      idle = true;
+      await receiverHarness.emitLifecycle("agent_end");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(receiverHarness.sentMessages.length, 1);
+    } finally {
+      await senderHarness.emitLifecycle("session_shutdown");
+      await receiverHarness.emitLifecycle("session_shutdown");
+      await cleanup();
+    }
   });
-
-  try {
-    piIntercomExtension(senderHarness.pi as never);
-    piIntercomExtension(receiverHarness.pi as never);
-    await senderHarness.emitLifecycle("session_start");
-    await receiverHarness.emitLifecycle("session_start");
-    await waitForSessionByName(planner, "cancel-tool-worker");
-    await receiverHarness.emitLifecycle("agent_start");
-    const intercomTool = senderHarness.tools.find((tool) => tool.name === "intercom")!;
-
-    const sendResult = await intercomTool.execute("send-before-cancel", { action: "send", to: "cancel-tool-worker", message: "Cancel this through the tool" }, new AbortController().signal, undefined, senderHarness.ctx);
-    const messageId = String(sendResult.details?.messageId);
-    assert.equal(sendResult.details?.delivered, true);
-    assert.notEqual(messageId, "undefined");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(receiverHarness.sentMessages.length, 1);
-    assert.equal(receiverHarness.sentMessages[0]?.options?.deliverAs, "steer");
-
-    const cancelResult = await intercomTool.execute("cancel-message", { action: "cancel", messageId }, new AbortController().signal, undefined, senderHarness.ctx);
-    assert.equal(cancelResult.details?.delivered, true);
-    assert.match(cancelResult.content[0]?.text ?? "", /Cancellation requested/);
-
-    idle = true;
-    await receiverHarness.emitLifecycle("agent_end");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(receiverHarness.sentMessages.length, 1);
-  } finally {
-    await senderHarness.emitLifecycle("session_shutdown");
-    await receiverHarness.emitLifecycle("session_shutdown");
-    await cleanup();
-  }
 });
 
 test("same-sender supersede reports an already-steered inbound message", { concurrency: false }, async () => {
-  const { default: piIntercomExtension } = await import("./index.ts");
-  const { planner, cleanup } = await setupClients();
-  let idle = false;
-  const harness = createExtensionHarness("supersede-worker", {
-    hasUI: true,
-    isIdle: () => idle,
-  });
-
-  try {
-    piIntercomExtension(harness.pi as never);
-    await harness.emitLifecycle("session_start");
-    const worker = await waitForSessionByName(planner, "supersede-worker");
-    await harness.emitLifecycle("agent_start");
-    const receipts = new Map<string, string[]>();
-    const unsubscribeReceipts = planner.onMessageReceipt((_from, receipt) => {
-      const statuses = receipts.get(receipt.messageId) ?? [];
-      statuses.push(receipt.status);
-      receipts.set(receipt.messageId, statuses);
+  // planner is unlisted by default => read, and read never interrupts a
+  // busy turn (destination gate). This test measures steering order, so
+  // the sender is given write explicitly rather than relying on the default.
+  await withIntercomConfig({ peerLevels: [{ peer: "planner", level: "write" }] }, async () => {
+    const { default: piIntercomExtension } = await import("./index.ts");
+    const { planner, cleanup } = await setupClients();
+    let idle = false;
+    const harness = createExtensionHarness("supersede-worker", {
+      hasUI: true,
+      isIdle: () => idle,
     });
 
-    assert.equal((await planner.send(worker.id, { messageId: "superseded-message", text: "Old steered message", expectsReply: true })).delivered, true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    const replacement = await planner.send(worker.id, { messageId: "replacement-message", text: "Replacement message", supersedes: "superseded-message" });
-    assert.equal(replacement.delivered, true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    try {
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      const worker = await waitForSessionByName(planner, "supersede-worker");
+      await harness.emitLifecycle("agent_start");
+      const receipts = new Map<string, string[]>();
+      const unsubscribeReceipts = planner.onMessageReceipt((_from, receipt) => {
+        const statuses = receipts.get(receipt.messageId) ?? [];
+        statuses.push(receipt.status);
+        receipts.set(receipt.messageId, statuses);
+      });
 
-    assert.equal(harness.sentMessages.length, 2);
-    assert.match(harness.sentMessages[0]?.message.content ?? "", /Old steered message/);
-    assert.match(harness.sentMessages[1]?.message.content ?? "", /Replacement message/);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
-    assert.equal(harness.sentMessages[1]?.options?.deliverAs, "steer");
-    const details = harness.sentMessages[1]?.message.details as { message?: Message } | undefined;
-    assert.equal(details?.message?.supersedes, "superseded-message");
+      assert.equal((await planner.send(worker.id, { messageId: "superseded-message", text: "Old steered message" })).delivered, true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const replacement = await planner.send(worker.id, { messageId: "replacement-message", text: "Replacement message", supersedes: "superseded-message" });
+      assert.equal(replacement.delivered, true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
 
-    idle = true;
-    await harness.emitLifecycle("agent_end");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(harness.sentMessages.length, 2);
-    assert.deepEqual(receipts.get("superseded-message"), ["receiver_received", "acknowledged", "injected", "superseded"]);
-    assert.deepEqual(receipts.get("replacement-message"), ["receiver_received", "acknowledged", "injected"]);
-    unsubscribeReceipts();
-  } finally {
-    await harness.emitLifecycle("session_shutdown");
-    await cleanup();
-  }
+      assert.equal(harness.sentMessages.length, 2);
+      assert.match(harness.sentMessages[0]?.message.content ?? "", /Old steered message/);
+      assert.match(harness.sentMessages[1]?.message.content ?? "", /Replacement message/);
+      assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
+      assert.equal(harness.sentMessages[1]?.options?.deliverAs, "steer");
+      const details = harness.sentMessages[1]?.message.details as { message?: Message } | undefined;
+      assert.equal(details?.message?.supersedes, "superseded-message");
+
+      idle = true;
+      await harness.emitLifecycle("agent_end");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(harness.sentMessages.length, 2);
+      assert.deepEqual(receipts.get("superseded-message"), ["receiver_received", "acknowledged", "injected", "superseded"]);
+      assert.deepEqual(receipts.get("replacement-message"), ["receiver_received", "acknowledged", "injected"]);
+      unsubscribeReceipts();
+    } finally {
+      await harness.emitLifecycle("session_shutdown");
+      await cleanup();
+    }
+  });
 });
 
 test("supersede is scoped to the same sender and receiver", { concurrency: false }, async () => {
@@ -4104,50 +4223,11 @@ test("supersede is scoped to the same sender and receiver", { concurrency: false
   }
 });
 
-test("replied steered asks are not injected again after the current turn", { concurrency: false }, async () => {
-  const { default: piIntercomExtension } = await import("./index.ts");
-  const { planner, cleanup } = await setupClients();
-  let idle = false;
-  const harness = createExtensionHarness("reply-while-busy-worker", {
-    hasUI: true,
-    isIdle: () => idle,
-  });
-
-  try {
-    piIntercomExtension(harness.pi as never);
-    await harness.emitLifecycle("session_start");
-    const worker = await waitForSessionByName(planner, "reply-while-busy-worker");
-    await harness.emitLifecycle("agent_start");
-
-    const askId = "reply-while-busy-ask";
-    const replyReceived = waitForReply(planner, askId);
-    assert.equal((await planner.send(worker.id, {
-      messageId: askId,
-      text: "Can you answer before this turn ends?",
-      expectsReply: true,
-    })).delivered, true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(harness.sentMessages.length, 1);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
-
-    const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
-    const result = await intercomTool.execute("reply-while-busy", {
-      action: "reply",
-      message: "Answered during the current turn.",
-      replyTo: askId,
-    }, new AbortController().signal, undefined, harness.ctx);
-    assert.equal(result.details?.delivered, true);
-    assert.equal((await replyReceived).message.replyTo, askId);
-
-    idle = true;
-    await harness.emitLifecycle("agent_end");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(harness.sentMessages.length, 1);
-  } finally {
-    await harness.emitLifecycle("session_shutdown");
-    await cleanup();
-  }
-});
+// Removed: `replied steered asks are not injected again after the current turn`.
+// Since 2026-12-11 an ask to a busy session is refused at the source (E_TARGET_BUSY),
+// so a "steered ask" cannot exist — see "a busy interactive session refuses an ask at
+// the source and takes a plain message". The old test defended the pendingIdleMessages
+// queue, which #87 removed; there is no re-injection path left to drive without the broker.
 
 test("deferred startup connect is cancelled on shutdown", { concurrency: false }, async () => {
   const { default: piIntercomExtension } = await import("./index.ts");
@@ -4212,45 +4292,49 @@ test("stale overlay work stops after same-session restart", { concurrency: false
 });
 
 test("steered inbound messages are not reinjected after shutdown", { concurrency: false }, async () => {
-  const { default: piIntercomExtension } = await import("./index.ts");
-  const { planner, cleanup } = await setupClients();
-  let idle = false;
-  const harness = createExtensionHarness("disposed-worker", {
-    hasUI: true,
-    isIdle: () => idle,
+  // planner is unlisted by default => read, and read never interrupts a
+  // busy turn (destination gate). This test measures steering order, so
+  // the sender is given write explicitly rather than relying on the default.
+  await withIntercomConfig({ peerLevels: [{ peer: "planner", level: "write" }] }, async () => {
+    const { default: piIntercomExtension } = await import("./index.ts");
+    const { planner, cleanup } = await setupClients();
+    let idle = false;
+    const harness = createExtensionHarness("disposed-worker", {
+      hasUI: true,
+      isIdle: () => idle,
+    });
+
+    try {
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      const target = await waitForSessionByName(planner, "disposed-worker");
+      await harness.emitLifecycle("agent_start");
+      const receipts: string[] = [];
+      const unsubscribeReceipts = planner.onMessageReceipt((_from, receipt) => {
+        if (receipt.messageId === "disposed-ask") receipts.push(receipt.status);
+      });
+
+      const delivered = await planner.send(target.id, {
+        messageId: "disposed-ask",
+        text: "This should be steered before shutdown.",
+      });
+      assert.equal(delivered.delivered, true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(harness.sentMessages.length, 1);
+      assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
+
+      await harness.emitLifecycle("session_shutdown");
+      idle = true;
+      await harness.emitLifecycle("agent_end");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      assert.equal(harness.sentMessages.length, 1);
+      assert.deepEqual(receipts, ["receiver_received", "acknowledged", "injected"]);
+      unsubscribeReceipts();
+    } finally {
+      await cleanup();
+    }
   });
-
-  try {
-    piIntercomExtension(harness.pi as never);
-    await harness.emitLifecycle("session_start");
-    const target = await waitForSessionByName(planner, "disposed-worker");
-    await harness.emitLifecycle("agent_start");
-    const receipts: string[] = [];
-    const unsubscribeReceipts = planner.onMessageReceipt((_from, receipt) => {
-      if (receipt.messageId === "disposed-ask") receipts.push(receipt.status);
-    });
-
-    const delivered = await planner.send(target.id, {
-      messageId: "disposed-ask",
-      text: "This should be steered before shutdown.",
-      expectsReply: true,
-    });
-    assert.equal(delivered.delivered, true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(harness.sentMessages.length, 1);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
-
-    await harness.emitLifecycle("session_shutdown");
-    idle = true;
-    await harness.emitLifecycle("agent_end");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-
-    assert.equal(harness.sentMessages.length, 1);
-    assert.deepEqual(receipts, ["receiver_received", "acknowledged", "injected"]);
-    unsubscribeReceipts();
-  } finally {
-    await cleanup();
-  }
 });
 
 test("busy non-interactive sessions auto-reply to top-level asks without aborting", { concurrency: false }, async () => {

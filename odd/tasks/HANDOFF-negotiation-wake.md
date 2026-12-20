@@ -138,6 +138,40 @@ wake          no (safe default)     no           ← never granted on silence
 Pinned by four tests, including one that asserts the two fields stay two facts
 rather than collapsing into one boolean.
 
+## A denied wake must never interrupt (fixed 2026-12-19)
+
+SOFY read it in the code, I reproduced it with a failing integration test:
+
+```
+busy session (isIdle false, hasUI true) + agent_start + planner.send(noWake: true)
+  delivered: true                ← correct: denied wake is not denied delivery
+  options:   { deliverAs: "steer" }   ← WRONG: it interrupted the running turn
+```
+
+`index.ts:1698` resolved to `{ deliverAs: "steer" }` whenever `startTurn` and
+`trigger` were false — which is exactly the denied case. It hit two gates: the
+origin one (`noWake`) and the destination one (`read` peer, busy session) — the
+gate that exists to stop a read peer interrupting did not stop it.
+
+**Fix** (SOFY's design): the denied case now sends `{ triggerTurn: false }`.
+Pi appends it when idle and defers it to the end of the turn when busy — shown
+either way, never an interruption. `steer` is left only for the permitted path:
+busy with `wake === true`.
+
+**And the legacy branch was ungated.** `2930435` (Dec 10) made `triggerContext`
+exist whenever the session is idle, so the Pi < 1.2.0 branch (a `sendUserMessage`
+wake) began firing even when the gates denied. Before that commit the context
+was only defined when `trigger` was true, which already required the wake gates.
+`index.ts:1708` now asks `wantsWake` too; the existing `noWake idle` test (red
+on HEAD before this change, verified with `git stash`) passes again.
+
+Tests added in `intercom.integration.test.ts`:
+
+- denied wake in a busy session → `{ triggerTurn: false }`
+- a `read` peer cannot interrupt a busy session (destination gate)
+- a `write` peer may still interrupt a busy session when it asks (`steer`)
+- `noWake` idle pin updated from `{ deliverAs: "steer" }` to `{ triggerTurn: false }`
+
 ## Open question for ORQ
 
 The tests pin the contract. **They do not yet drive the delivery path**, because
