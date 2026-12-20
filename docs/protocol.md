@@ -10,9 +10,13 @@ outline_by: ORQ
 generated:
   by: "process:sofy-session-01a20924"
   at: 2026-12-02T22:00:00+01:00
-source:
-  - "gentle-intercom @ 810815e, read and measured on the development host"
-  - "pi_intercom/fork-nicobailon @ 1df51f5 (the attachment fix)"
+sources:
+  - id: gentle-intercom-810815e
+    resource: "gentle-intercom @ 810815e"
+    title: "Read and measured on the development host"
+  - id: fork-nicobailon-1df51f5
+    resource: "pi_intercom/fork-nicobailon @ 1df51f5"
+    title: "The attachment fix"
 ---
 
 # gentle-intercom: protocol and defects
