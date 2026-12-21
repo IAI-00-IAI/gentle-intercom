@@ -14,14 +14,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Trusted publishing (OIDC): no NPM_TOKEN is configured or needed. `id-token: write`
+      # above lets npm (>= 11.5, bundled with Node 25) exchange the run's OIDC token for a
+      # short-lived publish credential; the provenance statement is signed the same way.
+      # Do not add registry-url or NODE_AUTH_TOKEN here: an .npmrc auth line disables OIDC.
       - uses: actions/setup-node@v4
         with:
           node-version: 25
-          registry-url: https://registry.npmjs.org
       - name: The tag names the version being published
         shell: bash
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - name: Publish
         run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

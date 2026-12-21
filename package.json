@@ -1,6 +1,6 @@
 {
   "name": "gentle-intercom",
-  "version": "0.20.6",
+  "version": "0.20.7",
   "description": "Federated agent-to-agent channel for Pi sessions: send, ask and reply across machines, with the broker, the CLI and the roster.",
   "keywords": [
     "pi-package",
