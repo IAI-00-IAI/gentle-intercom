@@ -32,21 +32,31 @@ interface FakeClientOptions {
   sendError?: Error;
   connectError?: Error;
   listError?: Error;
+  /**
+   * Messages the broker hands over as soon as a `message` listener exists -- a mailbox
+   * flush is exactly that: delivered on register, not when someone asks for it.
+   */
+  messagesOnListen?: Array<{ from: SessionInfo; message: Message }>;
 }
 
 class FakeClient implements CliClient {
   registrations: SessionRegistration[] = [];
-  sends: Array<{ to: string; text: string; expectsReply?: boolean; noWake?: boolean; crossMachine?: CrossMachineProvenance }> = [];
+  /** The stable session id each registration asked for, in order. */
+  sessionIds: Array<string | undefined> = [];
+  sends: Array<{ to: string; text: string; replyTo?: string; expectsReply?: boolean; noWake?: boolean; crossMachine?: CrossMachineProvenance }> = [];
   disconnected = false;
   private readonly options: FakeClientOptions;
   private listeners: Array<(from: SessionInfo, message: Message) => void> = [];
+  private queued: Array<{ from: SessionInfo; message: Message }>;
 
   constructor(options: FakeClientOptions = {}) {
     this.options = options;
+    this.queued = [...(options.messagesOnListen ?? [])];
   }
 
-  async connect(session: SessionRegistration): Promise<void> {
+  async connect(session: SessionRegistration, sessionId?: string): Promise<void> {
     this.registrations.push(session);
+    this.sessionIds.push(sessionId);
     if (this.options.connectError) throw this.options.connectError;
   }
 
@@ -55,8 +65,8 @@ class FakeClient implements CliClient {
     return this.options.sessions ?? [];
   }
 
-  async send(to: string, options: { text: string; expectsReply?: boolean; noWake?: boolean; crossMachine?: CrossMachineProvenance }): Promise<{ id: string; delivered: boolean; reason?: string }> {
-    this.sends.push({ to, text: options.text, expectsReply: options.expectsReply, ...(options.noWake ? { noWake: true } : {}), ...(options.crossMachine ? { crossMachine: options.crossMachine } : {}) });
+  async send(to: string, options: { text: string; replyTo?: string; expectsReply?: boolean; noWake?: boolean; crossMachine?: CrossMachineProvenance }): Promise<{ id: string; delivered: boolean; reason?: string }> {
+    this.sends.push({ to, text: options.text, ...(options.replyTo !== undefined ? { replyTo: options.replyTo } : {}), expectsReply: options.expectsReply, ...(options.noWake ? { noWake: true } : {}), ...(options.crossMachine ? { crossMachine: options.crossMachine } : {}) });
     if (this.options.sendError) {
       throw this.options.sendError;
     }
@@ -81,12 +91,19 @@ class FakeClient implements CliClient {
 
   on(_event: "message", listener: (from: SessionInfo, message: Message) => void): unknown {
     this.listeners.push(listener);
+    const pending = this.queued;
+    this.queued = [];
+    for (const entry of pending) listener(entry.from, entry.message);
     return this;
   }
 
   async disconnect(): Promise<void> {
     this.disconnected = true;
   }
+}
+
+function messageFixture(overrides: Partial<Message> = {}): Message {
+  return { id: "msg-1", timestamp: 1, content: { text: "hola" }, ...overrides };
 }
 
 function sessionFixture(overrides: Partial<SessionInfo> = {}): SessionInfo {
@@ -682,4 +699,236 @@ test("regression: without a peer source the local roster prints what it always d
   assert.equal(code, 0);
   assert.match(out.text(), /^worker\t01234567\ttest-model\t\?\t\/repo\n$/);
   assert.doesNotMatch(out.text(), /federated/);
+});
+
+// ---------------------------------------------------------------------------
+// Operator CLI (plan operator-cli, T1)
+//
+// The human is a participant, not a special case: `inbox`, `tail` and `reply` register
+// as the session name and id `human`, so `send --to human` reaches whoever is at the
+// shell, across invocations, with no new protocol message. They never wake a session:
+// the operator is receive-side.
+// ---------------------------------------------------------------------------
+
+test("parseCliArgs defaults the operator commands to a bounded window and no reply id", () => {
+  const inbox = parseCliArgs(["inbox"]);
+  assert.equal(inbox.command, "inbox");
+  assert.equal(inbox.waitMs, 500);
+  assert.equal(inbox.json, false);
+  assert.equal(inbox.id, null);
+
+  const tail = parseCliArgs(["tail"]);
+  assert.equal(tail.command, "tail");
+  assert.equal(tail.seconds, null, "an unbounded tail is the default: it runs until a signal");
+});
+
+test("parseCliArgs parses the operator options", () => {
+  const inbox = parseCliArgs(["inbox", "--wait-ms", "250", "--json"]);
+  assert.deepEqual({ waitMs: inbox.waitMs, json: inbox.json }, { waitMs: 250, json: true });
+
+  assert.equal(parseCliArgs(["tail", "--seconds", "30"]).seconds, 30);
+  assert.equal(parseCliArgs(["tail", "--seconds", "0"]).seconds, 0);
+
+  const reply = parseCliArgs(["reply", "--to", "worker", "--id", "msg-1", "--text", "on it"]);
+  assert.deepEqual(
+    { command: reply.command, to: reply.to, id: reply.id, text: reply.text },
+    { command: "reply", to: "worker", id: "msg-1", text: "on it" },
+  );
+});
+
+test("parseCliArgs rejects invalid operator values and incomplete replies", () => {
+  for (const value of ["-1", "soon", "1.5", "50garbage", "9007199254740992"]) {
+    assert.throws(() => parseCliArgs(["inbox", "--wait-ms", value]), /invalid --wait-ms/);
+    assert.throws(() => parseCliArgs(["tail", "--seconds", value]), /invalid --seconds/);
+  }
+  assert.throws(() => parseCliArgs(["reply", "--to", "w", "--text", "hi"]), /--id is required/);
+  assert.throws(() => parseCliArgs(["reply", "--id", "msg-1", "--text", "hi"]), /--to is required/);
+  assert.throws(() => parseCliArgs(["reply", "--to", "w", "--id", "msg-1"]), /--text is required/);
+  // The operator identity is fixed: --name on these commands would be a silent no-op.
+  for (const argv of [["inbox", "--name", "bob"], ["tail", "--name", "bob"], ["reply", "--to", "w", "--id", "m", "--text", "hi", "--name", "bob"]]) {
+    assert.throws(() => parseCliArgs(argv), /--name is not valid for/);
+  }
+});
+
+test("the usage string lists the operator commands", () => {
+  assert.match(CLI_USAGE, /inbox/);
+  assert.match(CLI_USAGE, /tail/);
+  assert.match(CLI_USAGE, /reply/);
+  assert.match(CLI_USAGE, /--id/);
+});
+
+test("runCli inbox registers as the human session and prints what the broker delivered", async () => {
+  const client = new FakeClient({
+    messagesOnListen: [
+      { from: sessionFixture({ name: "worker", id: "worker-id" }), message: messageFixture({ id: "msg-1", content: { text: "build failed" } }) },
+      { from: sessionFixture({ name: undefined, id: "abcdef01" }), message: messageFixture({ id: "msg-2", content: { text: "and again" } }) },
+    ],
+  });
+  const out = new MemorySink();
+  const err = new MemorySink();
+  const code = await runCli(["inbox", "--wait-ms", "0"], { client, out, err });
+  assert.equal(code, 0);
+  assert.equal(err.text(), "");
+  assert.equal(out.text(), "worker msg-1 build failed\nabcdef01 msg-2 and again\n");
+  assert.equal(client.registrations[0]?.name, "human");
+  assert.equal(client.sessionIds[0], "human", "the stable id is what makes send --to human reach the operator");
+  assert.equal(client.sends.length, 0);
+  assert.equal(client.disconnected, true);
+});
+
+test("runCli inbox with no messages is success, and --json says so", async () => {
+  const client = new FakeClient();
+  const out = new MemorySink();
+  assert.equal(await runCli(["inbox", "--wait-ms", "0", "--json"], { client, out, err: new MemorySink() }), 0);
+  assert.deepEqual(JSON.parse(out.text()), { ok: true, messages: [] });
+});
+
+test("runCli inbox --json keeps the reply correlation it will be answered with", async () => {
+  const client = new FakeClient({
+    messagesOnListen: [
+      { from: sessionFixture({ name: "worker" }), message: messageFixture({ id: "msg-1", replyTo: "ask-9", content: { text: "all good" } }) },
+      { from: sessionFixture({ name: "worker" }), message: messageFixture({ id: "msg-2", content: { text: "plain" } }) },
+    ],
+  });
+  const out = new MemorySink();
+  assert.equal(await runCli(["inbox", "--wait-ms", "0", "--json"], { client, out, err: new MemorySink() }), 0);
+  assert.deepEqual(JSON.parse(out.text()), {
+    ok: true,
+    messages: [
+      { from: "worker", id: "msg-1", text: "all good", replyTo: "ask-9" },
+      { from: "worker", id: "msg-2", text: "plain" },
+    ],
+  });
+});
+
+test("runCli tail prints each message as it arrives and stops at its --seconds bound", async () => {
+  const client = new FakeClient({
+    messagesOnListen: [
+      { from: sessionFixture({ name: "worker" }), message: messageFixture({ id: "msg-1", content: { text: "one" } }) },
+      { from: sessionFixture({ name: "worker" }), message: messageFixture({ id: "msg-2", content: { text: "two" } }) },
+    ],
+  });
+  const out = new MemorySink();
+  const code = await runCli(["tail", "--seconds", "0"], { client, out, err: new MemorySink() });
+  assert.equal(code, 0);
+  assert.equal(out.text(), "worker msg-1 one\nworker msg-2 two\n");
+  assert.equal(client.registrations[0]?.name, "human");
+  assert.equal(client.sessionIds[0], "human");
+  assert.equal(client.disconnected, true);
+});
+
+test("runCli tail --json prints one JSON object per line", async () => {
+  const client = new FakeClient({
+    messagesOnListen: [
+      { from: sessionFixture({ name: "worker" }), message: messageFixture({ id: "msg-1", replyTo: "ask-9", content: { text: "one" } }) },
+      { from: sessionFixture({ name: "worker" }), message: messageFixture({ id: "msg-2", content: { text: "two" } }) },
+    ],
+  });
+  const out = new MemorySink();
+  assert.equal(await runCli(["tail", "--seconds", "0", "--json"], { client, out, err: new MemorySink() }), 0);
+  const lines = out.text().trim().split("\n");
+  assert.equal(lines.length, 2, "a tail is a stream, not one document");
+  assert.deepEqual(lines.map((line) => JSON.parse(line)), [
+    { from: "worker", id: "msg-1", text: "one", replyTo: "ask-9" },
+    { from: "worker", id: "msg-2", text: "two" },
+  ]);
+});
+
+test("runCli tail exits 0 on Ctrl-C and stops listening", async () => {
+  const client = new FakeClient({
+    messagesOnListen: [{ from: sessionFixture({ name: "worker" }), message: messageFixture({ content: { text: "one" } }) }],
+  });
+  const out = new MemorySink();
+  const handlers: Array<() => void> = [];
+  let unsubscribed = false;
+  const running = runCli(["tail"], {
+    client,
+    out,
+    err: new MemorySink(),
+    signals: {
+      onStop: (handler) => {
+        handlers.push(handler);
+        return () => {
+          unsubscribed = true;
+        };
+      },
+    },
+  });
+  // An unbounded tail is only stopped from outside: no --seconds, no exit of its own.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(handlers.length, 1, "an unbounded tail must listen for its stop signal");
+  assert.equal(await Promise.race([running, new Promise<number>((resolve) => setTimeout(() => resolve(-1), 50))]), -1, "without a signal the tail keeps running");
+  handlers[0]!();
+  assert.equal(await running, 0);
+  assert.equal(unsubscribed, true, "the signal listener must not outlive the command");
+  assert.equal(out.text(), "worker msg-1 one\n");
+  assert.equal(client.disconnected, true);
+});
+
+test("runCli reply correlates the answer and says who it answered", async () => {
+  const client = new FakeClient();
+  const out = new MemorySink();
+  const code = await runCli(["reply", "--to", "worker", "--id", "msg-1", "--text", "on it"], { client, out, err: new MemorySink() });
+  assert.equal(code, 0);
+  assert.equal(out.text(), "replied to worker (msg-1)\n");
+  assert.deepEqual(client.sends, [{ to: "worker", text: "on it", replyTo: "msg-1", expectsReply: undefined }]);
+  assert.equal(client.registrations[0]?.name, "human");
+  assert.equal(client.sessionIds[0], "human");
+});
+
+test("runCli reply --json reports the correlation and never expects a reply", async () => {
+  const client = new FakeClient();
+  const out = new MemorySink();
+  assert.equal(await runCli(["reply", "--to", "worker", "--id", "msg-1", "--text", "on it", "--json"], { client, out, err: new MemorySink() }), 0);
+  assert.deepEqual(JSON.parse(out.text()), { ok: true, replyTo: "msg-1" });
+  assert.equal(client.sends[0]?.expectsReply, undefined, "a reply is an answer, not a question");
+});
+
+test("runCli reply exits 1 with the reason when delivery fails", async () => {
+  const client = new FakeClient({ sendResult: { id: "sent-1", delivered: false, reason: "Session not found" } });
+  const err = new MemorySink();
+  assert.equal(await runCli(["reply", "--to", "ghost", "--id", "msg-1", "--text", "hi"], { client, out: new MemorySink(), err }), 1);
+  assert.match(err.text(), /reply delivery failed: Session not found/);
+
+  const jsonErr = new MemorySink();
+  const jsonOut = new MemorySink();
+  assert.equal(await runCli(["reply", "--to", "ghost", "--id", "msg-1", "--text", "hi", "--json"], { client, out: jsonOut, err: jsonErr }), 1);
+  assert.equal(jsonErr.text(), "");
+  assert.equal(JSON.parse(jsonOut.text()).ok, false);
+  assert.match(JSON.parse(jsonOut.text()).error, /Session not found/);
+});
+
+test("runCli reply without its flags is a usage error and never registers", async () => {
+  const client = new FakeClient();
+  for (const argv of [
+    ["reply", "--id", "msg-1", "--text", "hi"],
+    ["reply", "--to", "worker", "--text", "hi"],
+    ["reply", "--to", "worker", "--id", "msg-1"],
+  ]) {
+    const err = new MemorySink();
+    assert.equal(await runCli(argv, { client, out: new MemorySink(), err }), 1);
+    assert.match(err.text(), /is required for reply/);
+  }
+  assert.equal(client.registrations.length, 0);
+  assert.equal(client.sends.length, 0);
+});
+
+test("regression: send still registers as the default name, with no fixed session id", async () => {
+  const client = new FakeClient();
+  assert.equal(await runCli(["send", "--to", "worker", "--text", "hi"], { client, out: new MemorySink(), err: new MemorySink() }), 0);
+  assert.equal(client.registrations[0]?.name, "pi-intercom-cli");
+  assert.equal(client.sessionIds[0], undefined, "only the operator commands pin a session id");
+});
+
+test("regression: send --name human is still the operator flavour of send", async () => {
+  const client = new FakeClient();
+  assert.equal(await runCli(["send", "--to", "worker", "--text", "hi", "--name", "human"], { client, out: new MemorySink(), err: new MemorySink() }), 0);
+  assert.equal(client.registrations[0]?.name, "human");
+  assert.equal(client.sessionIds[0], undefined, "send keeps its ephemeral id, as it does today");
+});
+
+test("regression: list does not pin a session id either", async () => {
+  const client = new FakeClient({ sessions: [sessionFixture()] });
+  assert.equal(await runCli(["list"], { client, out: new MemorySink(), err: new MemorySink() }), 0);
+  assert.equal(client.sessionIds[0], undefined);
 });
