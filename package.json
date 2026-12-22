@@ -1,6 +1,6 @@
 {
   "name": "gentle-intercom",
-  "version": "0.20.7",
+  "version": "0.20.8",
   "description": "Federated agent-to-agent channel for Pi sessions: send, ask and reply across machines, with the broker, the CLI and the roster.",
   "keywords": [
     "pi-package",
@@ -30,47 +30,26 @@
   "author": "Ricardo Garicano Arenas (rgaricano) <rgaricano@gmail.com>",
   "license": "AGPL-3.0-only",
   "type": "module",
-  "main": "index.ts",
+  "main": "src/index.ts",
   "bin": {
-    "gentle-intercom": "cli.mjs"
+    "gentle-intercom": "src/cli.mjs",
+    "gentle-intercom-mcp": "src/mcp.mjs"
   },
   "files": [
-    "attachment-freshness.ts",
-    "cli.mjs",
-    "cli.ts",
-    "cross-machine-discovery.ts",
-    "cross-machine-envelope.ts",
-    "cross-machine-transport.ts",
-    "federated-transport.ts",
-    "federated-inbound.ts",
-    "federated-asks.ts",
-    "index.ts",
-    "types.ts",
-    "config.ts",
-    "cwd.ts",
-    "env-compat.ts",
-    "extension-api.ts",
-    "format-context.ts",
-    "handover.ts",
-    "herdr-location.ts",
-    "idle-wake.ts",
-    "project-agent.ts",
-    "reply-tracker.ts",
-    "broker/**/*.ts",
-    "ui/**/*.ts",
+    "src/**/*.ts",
+    "src/cli.mjs",
+    "src/mcp.mjs",
     "skills/**/*",
-    "!broker/**/*.test.ts",
-    "!ui/**/*.test.ts",
     "!**/*.test.ts",
     "LICENSE-MIT",
     "README_es-ES.md"
   ],
   "scripts": {
-    "test": "tsx --test env-compat.test.ts handover.test.ts herdr-location.test.ts cross-machine-envelope.test.ts cross-machine-discovery.test.ts cross-machine-transport.test.ts cross-machine-integration.test.ts cli.test.ts broker/cross-machine-provenance.test.ts broker/client.test.ts broker/client-liveness.test.ts broker/extension.test.ts broker/framing.test.ts broker/paths.test.ts broker/runtime-claim.test.ts broker/spawn.test.ts config.test.ts tool-exposure.test.ts cwd.test.ts format-context.test.ts project-agent.test.ts reply-tracker.test.ts intercom.integration.test.ts human-priority.pi.test.ts test/inline-message.test.ts test/overlay-width.test.ts test/handover-picker.test.ts"
+    "test": "tsx --test src/env-compat.test.ts src/handover.test.ts src/herdr-location.test.ts src/cross-machine-envelope.test.ts src/cross-machine-discovery.test.ts src/cross-machine-transport.test.ts src/cross-machine-integration.test.ts src/cli.test.ts src/mcp.test.ts src/broker/cross-machine-provenance.test.ts src/broker/client.test.ts src/broker/client-liveness.test.ts src/broker/extension.test.ts src/broker/framing.test.ts src/broker/paths.test.ts src/broker/runtime-claim.test.ts src/broker/spawn.test.ts src/config.test.ts src/tool-exposure.test.ts src/cwd.test.ts src/format-context.test.ts src/project-agent.test.ts src/reply-tracker.test.ts src/intercom.integration.test.ts src/human-priority.pi.test.ts src/ui/inline-message.test.ts src/ui/overlay-width.test.ts src/ui/handover-picker.test.ts"
   },
   "pi": {
     "extensions": [
-      "./index.ts"
+      "./src/index.ts"
     ],
     "skills": [
       "./skills"

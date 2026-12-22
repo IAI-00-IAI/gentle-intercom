@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { HandoverPicker, type HandoverPickerResult, type RemoteSessionLister } from "../ui/handover-picker.ts";
-import { SessionListOverlay, type SessionListSelection } from "../ui/session-list.ts";
+import { HandoverPicker, type HandoverPickerResult, type RemoteSessionLister } from "./handover-picker.ts";
+import { SessionListOverlay, type SessionListSelection } from "./session-list.ts";
 import type { SessionInfo } from "../types.ts";
 
 const theme = { fg: (_name: string, text: string) => text, bold: (text: string) => text };

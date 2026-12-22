@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { stripVTControlCharacters } from "node:util";
 
 import { type Component, type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
-import { InlineMessageComponent } from "../ui/inline-message.ts";
+import { InlineMessageComponent } from "./inline-message.ts";
 import type { Message, SessionInfo } from "../types.ts";
 
 const theme = {

@@ -21,7 +21,7 @@ import {
 } from "./paths.ts";
 
 const INTERCOM_DIR = getIntercomDirPath();
-const EXTENSION_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+const EXTENSION_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BROKER_PID = join(INTERCOM_DIR, "broker.pid");
 const BROKER_SPAWN_LOCK = join(INTERCOM_DIR, "broker.spawn.lock");
 const BROKER_STARTUP_STDERR_LIMIT = 4_000;

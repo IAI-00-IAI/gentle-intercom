@@ -479,7 +479,7 @@ test("opt-in TCP broker requires endpoint state and evicts silent clients", { co
   const broker = spawn(process.execPath, [
     ...tsxImportArgs,
     "-e",
-    "Object.defineProperty(process, 'platform', { value: 'win32' }); import('./broker/broker.ts').catch((error) => { console.error(error); process.exit(1); });",
+    "Object.defineProperty(process, 'platform', { value: 'win32' }); import('./src/broker/broker.ts').catch((error) => { console.error(error); process.exit(1); });",
   ], {
     cwd: repoDir,
     env: {
@@ -638,7 +638,7 @@ async function setupClients() {
     beat.unref();
     setTimeout(() => clearInterval(beat), 18000).unref();
   }
-  const broker = spawn(process.execPath, [...tsxImportArgs, path.join(repoDir, "broker", "broker.ts")], {
+  const broker = spawn(process.execPath, [...tsxImportArgs, path.join(repoDir, "src", "broker", "broker.ts")], {
     cwd: repoDir,
     env: { ...process.env, HOME: sharedHomeDir, USERPROFILE: sharedHomeDir },
     stdio: ["ignore", "pipe", "pipe"],
@@ -1003,7 +1003,7 @@ test("a session refused for a held id stops retrying, tells the user once, and r
 });
 
 test("broker scopes discovery, routing, mailbox, and presence", { concurrency: false }, async () => {
-  const broker = spawn(process.execPath, [...tsxImportArgs, path.join(repoDir, "broker", "broker.ts")], {
+  const broker = spawn(process.execPath, [...tsxImportArgs, path.join(repoDir, "src", "broker", "broker.ts")], {
     cwd: repoDir,
     env: { ...process.env, HOME: sharedHomeDir, USERPROFILE: sharedHomeDir },
     stdio: ["ignore", "pipe", "pipe"],
@@ -1082,7 +1082,7 @@ test("broker scopes discovery, routing, mailbox, and presence", { concurrency: f
 });
 
 test("broker stays up while its mailbox holds mail and exits once it is delivered", { concurrency: false }, async () => {
-  const broker = spawn(process.execPath, [...tsxImportArgs, path.join(repoDir, "broker", "broker.ts")], {
+  const broker = spawn(process.execPath, [...tsxImportArgs, path.join(repoDir, "src", "broker", "broker.ts")], {
     cwd: repoDir,
     env: { ...process.env, HOME: sharedHomeDir, USERPROFILE: sharedHomeDir },
     stdio: ["ignore", "pipe", "pipe"],
@@ -1402,7 +1402,7 @@ test("broker keeps a silent local socket registered until it closes", { concurre
 test("broker removes a local client killed without disconnecting and queues its mail", { concurrency: false }, async () => {
   const { planner, cleanup } = await setupClients();
   const child = spawn(process.execPath, [...tsxImportArgs, "--input-type=module", "-e", `
-    import { IntercomClient } from './broker/client.ts';
+    import { IntercomClient } from './src/broker/client.ts';
     const client = new IntercomClient();
     await client.connect({
       name: 'killed-local-client', cwd: process.cwd(), model: 'test-model',
@@ -6844,7 +6844,7 @@ test("the broker and the in-process extension resolve the same directory", async
   const { existsSync } = await import("node:fs");
   const { getIntercomDirPath } = await import("./broker/paths.ts");
 
-  const broker = spawn(process.execPath, [...tsxImportArgs, path.join(repoDir, "broker", "broker.ts")], {
+  const broker = spawn(process.execPath, [...tsxImportArgs, path.join(repoDir, "src", "broker", "broker.ts")], {
     cwd: repoDir,
     env: { ...process.env, HOME: sharedHomeDir, USERPROFILE: sharedHomeDir },
     stdio: ["ignore", "pipe", "pipe"],

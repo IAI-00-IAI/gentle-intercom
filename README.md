@@ -84,17 +84,17 @@ not been taken. Two ways in, and one rule that keeps both of them from ageing ba
 **Into a gentle-shell agent** — the extension and its skill, where the shell looks for them:
 
 ```bash
-gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.3
+gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.8
 ```
 
-`gentle-shell` forwards `install` to `pi install`, so `pi install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.3`
+`gentle-shell` forwards `install` to `pi install`, so `pi install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.8`
 is the same command from a plain Pi. It adds the package to `settings.json`; the skill arrives as
 `skills/gentle-intercom/SKILL.md`.
 
 **Into a project's own dependencies** — for a tree that vendors it:
 
 ```bash
-npm install github:IAI-00-IAI/gentle-intercom#v0.20.3
+npm install github:IAI-00-IAI/gentle-intercom#v0.20.8
 ```
 
 **Two grammars, and they are not interchangeable:** `git:host/path@ref` for the Pi installer,
@@ -184,6 +184,21 @@ published to gentle-intercom peers. Session lists, send/reply results, overlays,
 incoming message headers use it when available. In an interactive UI, `/alias`
 or `/alias menu` opens an input for the current session's alias; it does not
 rename other sessions. Use `/alias <name>` in non-UI modes.
+
+### Use from MCP hosts (Claude Code, Codex, OpenCode, Grok Build, AGY)
+
+The package also ships a stdio MCP server, `gentle-intercom-mcp`, so a host that
+speaks MCP can join the same channel without any other intercom extension: it
+uses our broker protocol (`pi-intercom` v1) and the same `IntercomClient` as the
+extension and the CLI. Tools: `intercom_list`, `intercom_status`,
+`intercom_send`, `intercom_ask`, `intercom_reply`, `intercom_pending`.
+
+Per-host install (verified live with Claude Code, Codex CLI and OpenCode CLI),
+identity via `--name` / `GENTLE_INTERCOM_MCP_NAME`, and the one setting that
+goes wrong (`PI_CODING_AGENT_DIR` must match the Pi sessions' agent dir, or a
+second broker starts): see [`docs/mcp-install.md`](docs/mcp-install.md)
+([Spanish](docs/mcp-install_es-ES.md)). No wake: the host's model reads queued
+messages with `intercom_pending`.
 
 ## Quick Start
 
@@ -836,27 +851,32 @@ Use pi-messenger for multi-agent swarms working on a shared task. Use gentle-int
 ```
 ~/.pi/agent/extensions/gentle-intercom/
 ├── package.json
-├── index.ts              # Extension entry point
-├── types.ts              # SessionInfo, Message, protocol types
-├── config.ts             # Config loading
-├── handover.ts           # Session handover summary and header
-├── project-agent.ts      # Herdr project-pane launch and cwd target resolution
-├── broker/
-│   ├── broker.ts         # Broker process
-│   ├── client.ts         # IntercomClient class
-│   ├── framing.ts        # Length-prefixed JSON protocol
-│   ├── paths.ts          # Platform-specific socket/pipe paths
-│   ├── spawn.ts          # Auto-spawn logic with lock file
-│   ├── spawn.test.ts     # Broker spawn tests
-│   └── paths.test.ts     # Path resolution tests
-├── ui/
-│   ├── session-list.ts   # Session selection overlay
-│   ├── handover-picker.ts # /handover session picker
-│   ├── compose.ts        # Message composition overlay
-│   └── inline-message.ts # Received message display
+├── src/                       # all the code the package runs
+│   ├── index.ts               # Extension entry point (pi.extensions)
+│   ├── cli.ts                 # CLI and operator client (bin: cli.mjs)
+│   ├── cli.mjs                # bin shim
+│   ├── mcp.ts                 # stdio MCP server for non-Pi hosts (bin: mcp.mjs)
+│   ├── mcp.mjs                # bin shim
+│   ├── types.ts               # SessionInfo, Message, protocol types
+│   ├── config.ts              # Config loading
+│   ├── handover.ts            # Session handover summary and header
+│   ├── project-agent.ts       # Herdr project-pane launch and cwd target resolution
+│   ├── *.test.ts              # tests colocated with their module
+│   ├── broker/                # broker process, client and their tests
+│   │   ├── broker.ts          # Broker process
+│   │   ├── client.ts          # IntercomClient class
+│   │   ├── framing.ts         # Length-prefixed JSON protocol
+│   │   ├── paths.ts           # Platform-specific socket/pipe paths
+│   │   ├── spawn.ts           # Auto-spawn logic with lock file
+│   │   └── …                  # wake, peer levels, capabilities, reclaim, tests
+│   └── ui/                    # overlays and their tests
+│       ├── session-list.ts    # Session selection overlay
+│       ├── handover-picker.ts # /handover session picker
+│       ├── compose.ts         # Message composition overlay
+│       └── inline-message.ts  # Received message display
 └── skills/
     └── gentle-intercom/
-        └── SKILL.md      # Bundled skill for common patterns
+        └── SKILL.md           # Bundled skill for common patterns
 ```
 
 ## Limitations

@@ -101,7 +101,7 @@ test("getBrokerSpawnOptions resolves relative PI_CODING_AGENT_DIR before changin
 test("spawnBrokerIfNeeded includes stderr from default broker startup failures", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "pi-intercom-spawn-"));
   const extensionDir = path.join(root, "pi-intercom");
-  const brokerDir = path.join(extensionDir, "broker");
+  const brokerDir = path.join(extensionDir, "src", "broker");
   const fakeTsxLoader = path.join(extensionDir, "node_modules", "tsx", "dist", "loader.mjs");
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 
@@ -121,7 +121,7 @@ test("spawnBrokerIfNeeded includes stderr from default broker startup failures",
       for (const fileName of ["spawn.ts", "framing.ts", "paths.ts", "process-identity.ts", "capabilities.ts"]) {
       cpSync(path.join(sourceDir, fileName), path.join(brokerDir, fileName));
     }
-    cpSync(path.join(sourceDir, "..", "env-compat.ts"), path.join(extensionDir, "env-compat.ts"));
+    cpSync(path.join(sourceDir, "..", "env-compat.ts"), path.join(extensionDir, "src", "env-compat.ts"));
 
     process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
     const moduleUrl = `${pathToFileURL(path.join(brokerDir, "spawn.ts")).href}?case=${Date.now()}`;

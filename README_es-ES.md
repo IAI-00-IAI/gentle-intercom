@@ -61,7 +61,7 @@ no se ha tomado. Dos caminos, y una regla que evita que los dos envejezcan mal.
 **Dentro de un agente de gentle-shell** — la extensión y su skill, donde el shell las busca:
 
 ```bash
-gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.3
+gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.8
 ```
 
 `gentle-shell` reenvía `install` a `pi install`, así que desde un Pi sin shell es el mismo comando.
@@ -70,7 +70,7 @@ Añade el paquete a `settings.json`; el skill llega como `skills/gentle-intercom
 **En las dependencias de un proyecto** — para un árbol que lo incorpore:
 
 ```bash
-npm install github:IAI-00-IAI/gentle-intercom#v0.20.3
+npm install github:IAI-00-IAI/gentle-intercom#v0.20.8
 ```
 
 **Dos gramáticas, y no son intercambiables:** `git:host/ruta@ref` para el instalador de Pi,
@@ -108,6 +108,12 @@ Después, apunta tu instalación de Pi al clon con una dependencia `file:` si tr
 ```json
 "gentle-intercom": "file:/ruta/a/gentle-intercom"
 ```
+
+**Desde hosts MCP** (Claude Code, Codex, OpenCode, Grok Build, AGY): el paquete incluye un
+servidor MCP por stdio, `gentle-intercom-mcp`, que habla nuestro protocolo v1 con el broker
+sin otras extensiones de intercom. Instalación por host y lo que suele fallar
+(`PI_CODING_AGENT_DIR`): [`docs/mcp-install_es-ES.md`](docs/mcp-install_es-ES.md)
+([inglés](docs/mcp-install.md)). Sin wake: el modelo del host lee la cola con `intercom_pending`.
 
 ## Qué hay en el README inglés
 

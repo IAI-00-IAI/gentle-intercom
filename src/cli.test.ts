@@ -428,12 +428,12 @@ test("packed artifact contains an executable gentle-intercom bin and its runtime
     const dryRunPackage = Array.isArray(dryRun) ? dryRun[0]! : Object.values(dryRun)[0]!;
     const dryRunFiles = new Set(dryRunPackage.files.map((file) => file.path));
     for (const path of [
-      "cli.mjs",
-      "cli.ts",
-      "cross-machine-discovery.ts",
-      "cross-machine-envelope.ts",
-      "cross-machine-transport.ts",
-      "broker/client.ts",
+      "src/cli.mjs",
+      "src/cli.ts",
+      "src/cross-machine-discovery.ts",
+      "src/cross-machine-envelope.ts",
+      "src/cross-machine-transport.ts",
+      "src/broker/client.ts",
       "package.json",
     ]) {
       assert.equal(dryRunFiles.has(path), true, `dry-run omitted ${path}`);
@@ -443,13 +443,13 @@ test("packed artifact contains an executable gentle-intercom bin and its runtime
     const packedPackage = Array.isArray(packed) ? packed[0]! : Object.values(packed)[0]!;
     const tarball = join(temp, packedPackage.filename);
     const tarFiles = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" }).trim().split("\n");
-    assert.equal(tarFiles.includes("package/cli.mjs"), true);
+    assert.equal(tarFiles.includes("package/src/cli.mjs"), true);
     execFileSync("tar", ["-xzf", tarball, "-C", extracted]);
 
     const packageRoot = join(extracted, "package");
     const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { bin?: Record<string, string> };
-    assert.equal(manifest.bin?.["gentle-intercom"], "cli.mjs");
-    const executable = join(packageRoot, "cli.mjs");
+    assert.equal(manifest.bin?.["gentle-intercom"], "src/cli.mjs");
+    const executable = join(packageRoot, manifest.bin?.["gentle-intercom"] ?? "");
     assert.notEqual(statSync(executable).mode & 0o111, 0);
     const smoke = spawnSync(executable, [], { cwd: packageRoot, encoding: "utf8" });
     assert.equal(smoke.status, 1);

@@ -4,6 +4,14 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+## [0.20.8] - 2026-12-22
+
+### Highlights
+- The package lives in `src/` (extension, broker, ui, cli, tests), with `main`, `bin` and `pi.extensions` pointing there.
+- `operator` CLI client: inbox, tail and reply as the human participant, stable identity `human`, no protocol change.
+- `gentle-intercom-mcp`: stdio MCP server speaking the same v1 protocol to the local broker, so Claude Code, Codex, OpenCode, Grok Build and AGY join the channel; no wake (queued messages read with `intercom_pending`), 30 s ask wait, no attachments. See `docs/mcp-install.md`.
+- Trusted publishing (OIDC) in the release workflow; no npm token secret.
+
 ## [0.19.0] - 2026-11-23
 
 ### Highlights
