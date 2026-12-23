@@ -19,7 +19,7 @@ import {
 import { getAskTimeoutMs } from "../config.ts";
 import { envRenamed } from "../env-compat.ts";
 import { sameCwd } from "../cwd.ts";
-import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE } from "../types.ts";
+import { ASK_DEFER_FEATURE, EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE } from "../types.ts";
 import type { DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapability, MessageControl, MessageReceiptStatus } from "../types.ts";
 import { ExtensionStateManager } from "./extension-state.ts";
 import { assertNoLiveBroker } from "./runtime-claim.ts";
@@ -84,6 +84,8 @@ interface ConnectedSession {
   lastPresenceBroadcastAt: number;
   ownerOrder: number;
   extensions?: ExtensionCapability[];
+  /** Capabilities this client advertised at register; used to avoid sending it frames it cannot parse. */
+  features?: string[];
   /** Stable Pi session identity used only for live Herdr snapshot joins. This
    * is a self-asserted local-client hint, not authenticated location evidence. */
   herdrSessionPath?: string;
@@ -135,6 +137,8 @@ interface AskEdge {
   to: string;
   scopeId?: string;
   createdAt: number;
+  /** A deferred ask no longer blocks the pair: the target may ask back and a reply is still accepted until expiry. */
+  state: "blocking" | "deferred";
 }
 
 interface PendingAskRecord {
@@ -532,6 +536,10 @@ class IntercomBroker {
         const scopeId = normalizeScopeId(clientMessage.scopeId);
         const key = scopedSessionKey(scopeId, id);
         const session = clientMessage.session;
+        const clientFeatures = clientMessage.features;
+        if (clientFeatures !== undefined && (!Array.isArray(clientFeatures) || !clientFeatures.every((feature) => typeof feature === "string"))) {
+          throw new Error("Invalid register features field");
+        }
         const extensions = session.extensions;
         if (extensions !== undefined) {
           if (!Array.isArray(extensions) || extensions.length > MAX_EXTENSIONS_PER_SESSION) {
@@ -595,6 +603,7 @@ class IntercomBroker {
           lastPresenceBroadcastAt: Date.now(),
           ownerOrder: previous?.ownerOrder ?? this.nextOwnerOrder++,
           extensions,
+          ...(clientFeatures !== undefined ? { features: [...clientFeatures] } : {}),
           ...(session.herdrSessionPath ? { herdrSessionPath: session.herdrSessionPath } : {}),
           acknowledgesReceipts: session.acknowledgesReceipts === true,
           ...(session.livenessIntervalMs !== undefined ? { livenessIntervalMs: session.livenessIntervalMs } : {}),
@@ -614,7 +623,7 @@ class IntercomBroker {
         writeMessage(socket, {
           type: "registered",
           sessionId: id,
-          features: [EXTENSION_BUS_FEATURE, EXACT_SEND_FEATURE],
+          features: [EXTENSION_BUS_FEATURE, EXACT_SEND_FEATURE, ASK_DEFER_FEATURE],
         });
         this.broadcast({ type: "session_joined", session: info }, key, scopeId);
 
@@ -820,7 +829,7 @@ class IntercomBroker {
             break;
           }
           if (message.expectsReply) {
-            const reverseEdge = Array.from(this.askEdges.entries()).find(([edgeMessageId, edge]) => edgeMessageId !== message.replyTo && edge.from === target.key && edge.to === currentKey);
+            const reverseEdge = Array.from(this.askEdges.entries()).find(([edgeMessageId, edge]) => edgeMessageId !== message.replyTo && edge.from === target.key && edge.to === currentKey && edge.state === "blocking");
             if (reverseEdge) {
               this.writeDeliveryFailure(socket, message.id, "Mutual ask refused: target session is already waiting for a reply from this session. Answer its pending ask with reply; a question can go in that reply.", "E_MUTUAL_ASK");
               break;
@@ -848,6 +857,7 @@ class IntercomBroker {
               to: target.key,
               ...(fromSession.scopeId ? { scopeId: fromSession.scopeId } : {}),
               createdAt: brokerReceivedAt,
+              state: "blocking",
             });
           }
           const deliveredMessage: Message = {
@@ -1030,6 +1040,45 @@ class IntercomBroker {
           this.askEdges.delete(clientMessage.messageId);
           this.removePendingAskRecord(clientMessage.messageId, session.scopeId);
         }
+        break;
+      }
+
+      case "defer_ask": {
+        if (!currentKey) {
+          throw new Error("Received defer_ask before register");
+        }
+        if (
+          typeof clientMessage.messageId !== "string"
+          || clientMessage.messageId.length === 0
+          || typeof clientMessage.requestId !== "string"
+          || clientMessage.requestId.length === 0
+        ) {
+          throw new Error("Invalid defer_ask message");
+        }
+        const session = this.sessions.get(currentKey);
+        const edge = this.askEdges.get(clientMessage.messageId);
+        let applied = false;
+        if (session?.socket === socket && edge?.from === currentKey && edge.state === "blocking") {
+          edge.state = "deferred";
+          applied = true;
+          const target = this.sessions.get(edge.to);
+          // Only a client that advertised ask-defer can parse the frame; an older
+          // client treats an unknown broker message as a protocol error and dies.
+          if (target?.features?.includes(ASK_DEFER_FEATURE)) {
+            writeMessage(target.socket, {
+              type: "ask_deferred",
+              messageId: clientMessage.messageId,
+              fromSessionId: session.info.id,
+            });
+          }
+        }
+        writeMessage(socket, {
+          type: "ask_control_result",
+          requestId: clientMessage.requestId,
+          action: "defer",
+          messageId: clientMessage.messageId,
+          applied,
+        });
         break;
       }
 

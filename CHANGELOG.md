@@ -4,6 +4,12 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+## [0.20.9] - 2026-12-23
+
+### Highlights
+- `ask-defer-v1`: an ask can be deferred inside protocol v1 when both ends announce the capability; `contact_supervisor` and the CLI keep their shape.
+- Package metadata for the pi.dev listing: `license: AGPL-3.0` and the listing keyword set.
+
 ## [0.20.8] - 2026-12-22
 
 ### Highlights

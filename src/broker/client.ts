@@ -6,7 +6,7 @@ import { getBrokerConnectTarget, type BrokerConnectTarget } from "./paths.ts";
 import { isMessage, isMessageControl, isMessageReceipt, isSessionInfo } from "./protocol.ts";
 import { getIntercomScopeId } from "../config.ts";
 import { envRenamed } from "../env-compat.ts";
-import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE, type DeliveryDetails } from "../types.ts";
+import { ASK_DEFER_FEATURE, EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE, type DeliveryDetails } from "../types.ts";
 import type {
   Attachment,
   BrokerMessage,
@@ -81,6 +81,7 @@ export class IntercomClient extends EventEmitter {
   private _features = new Set<string>();
   private pendingSends = new Map<string, { resolve: (r: SendResult) => void; reject: (e: Error) => void }>();
   private pendingLists = new Map<string, { resolve: (sessions: SessionInfo[]) => void; reject: (e: Error) => void }>();
+  private pendingAskControls = new Map<string, { resolve: (applied: boolean) => void }>();
   private nextSenderSequence = 1;
   private disconnecting = false;
   private disconnectError: Error | null = null;
@@ -96,6 +97,10 @@ export class IntercomClient extends EventEmitter {
       pending.reject(error);
     }
     this.pendingLists.clear();
+    for (const pending of this.pendingAskControls.values()) {
+      pending.resolve(false);
+    }
+    this.pendingAskControls.clear();
   }
 
   get sessionId(): string | null {
@@ -303,6 +308,7 @@ export class IntercomClient extends EventEmitter {
         writeMessage(socket, {
           type: "register",
           session: { ...session, livenessIntervalMs: getLivenessIntervalMs() },
+          features: [ASK_DEFER_FEATURE],
           ...(sessionId ? { sessionId } : {}),
           ...(scopeId ? { scopeId } : {}),
           ...(typeof target === "string" ? {} : { stateId: target.stateId }),
@@ -435,6 +441,34 @@ export class IntercomClient extends EventEmitter {
         }
         this.emit("broker_message", brokerMessage as BrokerMessage);
         this.emit("message_control", brokerMessage.from, brokerMessage.control);
+        break;
+      }
+
+      case "ask_control_result": {
+        if (
+          typeof brokerMessage.requestId !== "string"
+          || brokerMessage.action !== "defer"
+          || typeof brokerMessage.messageId !== "string"
+          || typeof brokerMessage.applied !== "boolean"
+        ) {
+          throw new Error("Invalid ask_control_result");
+        }
+        const pending = this.pendingAskControls.get(brokerMessage.requestId);
+        if (!pending) {
+          // A late control result after the caller stopped waiting is harmless.
+          return;
+        }
+        this.pendingAskControls.delete(brokerMessage.requestId);
+        pending.resolve(brokerMessage.applied);
+        break;
+      }
+
+      case "ask_deferred": {
+        if (typeof brokerMessage.messageId !== "string" || typeof brokerMessage.fromSessionId !== "string") {
+          throw new Error("Invalid ask_deferred");
+        }
+        this.emit("broker_message", brokerMessage as BrokerMessage);
+        this.emit("ask_deferred", brokerMessage.messageId, brokerMessage.fromSessionId);
         break;
       }
 
@@ -774,6 +808,38 @@ export class IntercomClient extends EventEmitter {
     } catch {
       // Cancellation is best-effort; local waiter cleanup must still proceed.
     }
+  }
+
+  /**
+   * Ask the broker to turn this sender's blocking ask edge into a deferred one.
+   * Resolves true only when the broker confirmed the change; an older broker that
+   * does not advertise ask-defer is never sent the frame (it would reject it).
+   */
+  deferAsk(messageId: string): Promise<boolean> {
+    if (this.disconnecting || !this.supportsFeature(ASK_DEFER_FEATURE)) {
+      return Promise.resolve(false);
+    }
+    const socket = this.socket;
+    if (!socket || !this._sessionId || socket.destroyed || socket.writableEnded || !socket.writable) {
+      return Promise.resolve(false);
+    }
+    const requestId = randomUUID();
+    return new Promise((resolve) => {
+      let timeout: NodeJS.Timeout | undefined;
+      const settle = (applied: boolean) => {
+        if (timeout) clearTimeout(timeout);
+        this.pendingAskControls.delete(requestId);
+        resolve(applied);
+      };
+      timeout = setTimeout(() => settle(false), 2000);
+      timeout.unref?.();
+      this.pendingAskControls.set(requestId, { resolve: settle });
+      try {
+        writeMessage(socket, { type: "defer_ask", messageId, requestId });
+      } catch {
+        settle(false);
+      }
+    });
   }
 
   updatePresence(updates: { name?: string; runtimeFallbackAlias?: boolean; status?: string; model?: string; contextPct?: number | null; contextTokens?: number | null; contextWindow?: number | null }): void {

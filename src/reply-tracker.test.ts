@@ -185,6 +185,19 @@ test("ask timeout can be configured from environment", () => {
   }
 });
 
+test("markDeferred flags the pending ask and keeps it replyable", () => {
+  const tracker = new ReplyTracker();
+  tracker.recordIncomingMessage(createSession("planner-id", "planner"), createMessage("ask-1", "Need a decision"), 1000);
+
+  tracker.markDeferred("ask-1");
+
+  const pending = tracker.listPending(1001);
+  assert.equal(pending.length, 1);
+  assert.equal(typeof pending[0]?.deferredAt, "number");
+  assert.equal(tracker.resolveReplyTarget({ replyTo: "ask-1" }, 1001).message.id, "ask-1");
+  assert.doesNotThrow(() => tracker.markDeferred("no-such-ask"));
+});
+
 test("pending asks can be explicitly dismissed without removing retryable failures", () => {
   const tracker = new ReplyTracker();
   tracker.recordIncomingMessage(createSession("planner-id", "planner"), createMessage("ask-1", "Need a decision"), 1000);

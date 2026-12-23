@@ -18,6 +18,8 @@ export interface IntercomContext {
   correlationId?: string;
   /** The key this question is stored under, which is what dismissals and counts use. */
   pendingKey?: string;
+  /** Set when the asker gave up waiting and the broker deferred the ask; it is still replyable. */
+  deferredAt?: number;
 }
 
 function matchesPendingSender(context: IntercomContext, to: string): boolean {
@@ -165,6 +167,14 @@ export class ReplyTracker {
 
   markReplied(replyTo: string): void {
     this.dismissPendingAsk(replyTo);
+  }
+
+  /** The asker stopped waiting: the ask stays open and late-answerable, and `pending` says so. */
+  markDeferred(messageId: string): void {
+    const context = this.pendingAsks.get(messageId);
+    if (context) {
+      context.deferredAt = Date.now();
+    }
   }
 
   dismissPendingAsk(replyTo: string): void {

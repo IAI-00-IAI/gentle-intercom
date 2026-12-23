@@ -51,6 +51,11 @@ class FakeClient extends EventEmitter implements McpClientPort {
     this.seq += 1;
     return { id: `msg-${this.seq}`, delivered: true };
   }
+  deferred: string[] = [];
+  async deferAsk(messageId: string): Promise<boolean> {
+    this.deferred.push(messageId);
+    return true;
+  }
 }
 
 function fromSession(name: string, id: string): SessionInfo {
@@ -243,12 +248,13 @@ test("intercom_ask returns the reply when it arrives", async () => {
   assert.equal(client.sent[0]!.options.expectsReply, true);
 });
 
-test("intercom_ask times out and names the open ask", async () => {
+test("intercom_ask times out, defers the ask and names the open ask", async () => {
   const client = new FakeClient();
   const server = new McpServer(client, { name: "worker" });
   const result = await callTool(server, "intercom_ask", { to: "planner", message: "q?", timeoutMs: 5 });
   assert.match(result.content[0]!.text, /No reply/);
   assert.match(result.content[0]!.text, /intercom_pending/);
+  assert.deepEqual(client.deferred, ["msg-1"], "the MCP ask must defer the broker edge when it stops waiting");
 });
 
 test("an unknown tool name is a tool error", async () => {

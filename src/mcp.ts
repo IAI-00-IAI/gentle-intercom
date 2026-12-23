@@ -49,6 +49,7 @@ export interface McpClientPort {
     to: string,
     options: { text: string; replyTo?: string; expectsReply?: boolean; noWake?: boolean },
   ): Promise<{ id: string; delivered: boolean; reason?: string }>;
+  deferAsk?(messageId: string): Promise<boolean>;
   on(event: "message", handler: (from: SessionInfo, message: Message) => void): unknown;
 }
 
@@ -239,7 +240,12 @@ export class McpServer {
         if (reply) {
           return `Reply from ${reply.from}: ${reply.text}`;
         }
-        return `No reply from ${to} within ${timeoutMs} ms. The ask (${result.id}) is still open; check intercom_pending for the answer.`;
+        // The host's model is not waiting any more: tell the broker the ask is deferred so the
+        // recipient can ask back and the edge stays replyable until the broker's own timeout.
+        const deferred = typeof this.client.deferAsk === "function"
+          ? await this.client.deferAsk(result.id).catch(() => false)
+          : false;
+        return `No reply from ${to} within ${timeoutMs} ms. The ask (${result.id}) is still open${deferred ? " and deferred" : ""}; check intercom_pending for the answer.`;
       }
       case "intercom_reply": {
         const replyTo = requireString(args.replyTo, "replyTo");

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { getConfigPath, loadConfig } from "./config.ts";
+import { getAskWaitMs, getConfigPath, loadConfig } from "./config.ts";
 
 async function withAgentDir<T>(agentDir: string, fn: () => T | Promise<T>): Promise<T> {
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -15,6 +15,28 @@ async function withAgentDir<T>(agentDir: string, fn: () => T | Promise<T>): Prom
     else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
   }
 }
+
+test("getAskWaitMs defaults to 30 seconds and reads GENTLE_INTERCOM_ASK_WAIT_MS", () => {
+  const previousGentle = process.env.GENTLE_INTERCOM_ASK_WAIT_MS;
+  const previousLegacy = process.env.PI_INTERCOM_ASK_WAIT_MS;
+  try {
+    delete process.env.GENTLE_INTERCOM_ASK_WAIT_MS;
+    delete process.env.PI_INTERCOM_ASK_WAIT_MS;
+    assert.equal(getAskWaitMs(), 30_000);
+    process.env.GENTLE_INTERCOM_ASK_WAIT_MS = "1500";
+    assert.equal(getAskWaitMs(), 1500);
+    delete process.env.GENTLE_INTERCOM_ASK_WAIT_MS;
+    process.env.PI_INTERCOM_ASK_WAIT_MS = "2500";
+    assert.equal(getAskWaitMs(), 2500);
+    process.env.GENTLE_INTERCOM_ASK_WAIT_MS = "0";
+    assert.throws(() => getAskWaitMs(), /GENTLE_INTERCOM_ASK_WAIT_MS must be a positive integer/);
+  } finally {
+    if (previousGentle === undefined) delete process.env.GENTLE_INTERCOM_ASK_WAIT_MS;
+    else process.env.GENTLE_INTERCOM_ASK_WAIT_MS = previousGentle;
+    if (previousLegacy === undefined) delete process.env.PI_INTERCOM_ASK_WAIT_MS;
+    else process.env.PI_INTERCOM_ASK_WAIT_MS = previousLegacy;
+  }
+});
 
 test("getConfigPath uses the centralized intercom runtime directory", () => {
   assert.equal(getConfigPath("/tmp/pi-agent/intercom"), join("/tmp/pi-agent", "intercom", "config.json"));

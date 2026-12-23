@@ -61,7 +61,7 @@ no se ha tomado. Dos caminos, y una regla que evita que los dos envejezcan mal.
 **Dentro de un agente de gentle-shell** — la extensión y su skill, donde el shell las busca:
 
 ```bash
-gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.8
+gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.9
 ```
 
 `gentle-shell` reenvía `install` a `pi install`, así que desde un Pi sin shell es el mismo comando.
@@ -70,7 +70,7 @@ Añade el paquete a `settings.json`; el skill llega como `skills/gentle-intercom
 **En las dependencias de un proyecto** — para un árbol que lo incorpore:
 
 ```bash
-npm install github:IAI-00-IAI/gentle-intercom#v0.20.8
+npm install github:IAI-00-IAI/gentle-intercom#v0.20.9
 ```
 
 **Dos gramáticas, y no son intercambiables:** `git:host/ruta@ref` para el instalador de Pi,

@@ -333,3 +333,32 @@ un invariante. La afirmación de §2.3 sí.
 
 **`[?]` abierto en este documento:** si `cross-machine-*.ts` funciona entre dos máquinas
 reales (§3). Nada más.
+
+## 7. Preguntas diferidas (`ask-defer-v1`)
+
+Un `ask` esperaba todo su plazo (10 minutos por defecto) y después retiraba la pregunta en el
+broker. Ahora espera una ventana corta (`GENTLE_INTERCOM_ASK_WAIT_MS`, 30 segundos por
+defecto) y, si no llegó respuesta, pide al broker que **difiera** la arista de la pregunta en
+vez de cancelarla. La herramienta vuelve de inmediato (`pending: true`, `deferred: true`,
+`messageId`), la pregunta sigue siendo respondible hasta el plazo del broker
+(`GENTLE_INTERCOM_ASK_TIMEOUT_MS`, 10 minutos), una arista diferida ya no bloquea una pregunta
+inversa, y una respuesta tardía llega como mensaje normal. `contact_supervisor` mantiene la
+espera bloqueante; la CLI mantiene su propio plazo de 120 s y cancela.
+
+**Es un cambio aditivo dentro del protocolo v1**, con puerta por capacidad para que un peer
+antiguo nunca reciba una trama que no sabe leer:
+
+- `registered.features` (broker → cliente) incluye ahora `ask-defer-v1`. Un cliente nuevo solo
+  envía `defer_ask` si el broker lo anunció (`client.ts` `deferAsk`); contra un broker antiguo
+  conserva el plazo largo y retira la pregunta.
+- El mensaje `register` del cliente lleva una lista opcional `features` (`client.ts`). El
+  broker envía `ask_deferred` solo a un receptor que anunció `ask-defer-v1`; un cliente antiguo
+  trataría la trama desconocida como error de protocolo (`client.ts` lanza ante tipos
+  desconocidos).
+- Tramas nuevas: `defer_ask { messageId, requestId }` (cliente → broker),
+  `ask_control_result { requestId, action: "defer", messageId, applied }` (broker → preguntador)
+  y `ask_deferred { messageId, fromSessionId }` (broker → receptor). Ninguna forma de mensaje
+  existente cambia, y `AskEdge` del broker gana `state: "blocking" | "deferred"`; la
+  comprobación de preguntas mutuas solo cuenta aristas bloqueantes (`broker.ts`).
+- Las aristas diferidas viven en memoria como todas las aristas de pregunta actuales: un
+  reinicio del broker las pierde.

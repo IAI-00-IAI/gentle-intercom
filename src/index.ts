@@ -15,9 +15,9 @@ import { SessionListOverlay, type SessionListSelection } from "./ui/session-list
 import { HandoverPicker, type HandoverPickerResult, type RemoteSessionLister } from "./ui/handover-picker.ts";
 import { ComposeOverlay, type ComposeResult } from "./ui/compose.ts";
 import { InlineMessageComponent } from "./ui/inline-message.ts";
-import { getAskTimeoutMs, getIntercomScopeId, loadConfig, setIntercomScopeId, type IntercomConfig, type ToolExposure } from "./config.ts";
+import { getAskTimeoutMs, getAskWaitMs, getIntercomScopeId, loadConfig, setIntercomScopeId, type IntercomConfig, type ToolExposure } from "./config.ts";
 import { envRenamed } from "./env-compat.ts";
-import { EXTENSION_BUS_FEATURE } from "./types.ts";
+import { ASK_DEFER_FEATURE, EXTENSION_BUS_FEATURE } from "./types.ts";
 import type { Attachment, BrokerMessage, Message, MessageControl, MessageReceiptStatus, SessionInfo, SessionRegistration } from "./types.ts";
 import {
   INTERCOM_EXTENSION_REGISTER_EVENT,
@@ -52,6 +52,14 @@ import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from ".
 import { formatHandoverMessage, generateHandoverBody, readGitState } from "./handover.ts";
 import { isIdleWakePending, releaseIdleWake, reserveIdleWake } from "./idle-wake.ts";
 import { attachmentFreshnessTag, pinFileAttachments } from "./attachment-freshness.ts";
+
+/** A soft wait elapsed: the ask is still open at the broker and the caller defers it. */
+class AskWaitElapsedError extends Error {
+  constructor(readonly from: string, readonly messageId: string, readonly waitMs: number) {
+    super(`No reply from "${from}" for message ${messageId} within ${waitMs}ms`);
+    this.name = "AskWaitElapsedError";
+  }
+}
 
 const INTERCOM_TOOL_NAME = "intercom";
 const SUBAGENT_CONTROL_INTERCOM_EVENT = "subagent:control-intercom";
@@ -761,6 +769,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   const wakeWithTriggerTurn = triggerTurnRunsPromptLifecycle(piVersion);
   const config: IntercomConfig = loadConfig();
   const askTimeoutMs = getAskTimeoutMs();
+  const askWaitMs = getAskWaitMs();
   const localExtensions = new Map<string, {
     registration: IntercomExtensionRegistration;
     channel: IntercomExtensionChannel;
@@ -987,15 +996,23 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     resolve: (message: Message) => void;
     reject: (error: Error) => void;
   } | null = null;
-  function waitForReply(from: string, replyTo: string, signal?: AbortSignal, cancelOnAbort?: () => void, getDeliveryState: () => string = () => "unknown"): Promise<Message> {
+  function waitForReply(from: string, replyTo: string, signal?: AbortSignal, cancelOnAbort?: () => void, getDeliveryState: () => string = () => "unknown", softWait?: { waitMs: number }): Promise<Message> {
     if (replyWaiter) {
       return Promise.reject(new Error("Already waiting for a reply"));
     }
     if (signal?.aborted) {
       return Promise.reject(new Error("Cancelled"));
     }
+    const waitMs = softWait ? softWait.waitMs : askTimeoutMs;
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
+        if (softWait) {
+          // A soft wait hands the ask to the broker as deferred instead of withdrawing it:
+          // the reply is still accepted until the broker's own timeout, and arrives as a
+          // normal message. No cancel here, or the deferred ask would be gone.
+          rejectReplyWaiter(new AskWaitElapsedError(from, replyTo, softWait.waitMs));
+          return;
+        }
         // Giving up is not the same as withdrawing the question, and the broker cannot
         // tell the two apart on its own: it holds an ask edge until its own timeout, and
         // until it hears otherwise it refuses the next ask of this pair as "target
@@ -1013,7 +1030,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
             `itself was delivered and the recipient may still answer it. A late answer arrives as a ` +
             `normal message, not as the reply to this ask.`,
           ));
-      }, askTimeoutMs);
+      }, waitMs);
       const cleanup = () => {
         clearTimeout(timeout);
         signal?.removeEventListener("abort", onAbort);
@@ -1930,6 +1947,12 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       }
       handleIncomingMessage(liveContext, from, message);
     });
+    nextClient.on("ask_deferred", (messageId: string) => {
+      if (client !== nextClient) {
+        return;
+      }
+      replyTracker.markDeferred(messageId);
+    });
     nextClient.on("disconnected", (error: Error) => {
       if (client !== nextClient) {
         return;
@@ -2114,6 +2137,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     signal: AbortSignal | undefined;
     onAttempt: (askId: string) => void;
     deliveryState: () => string;
+    softWait?: { waitMs: number };
   }): Promise<PrefixSend & { reply: Promise<Message> }> {
     let reply!: Promise<Message>;
     const sent = await sendWithNamePrefixFallback(activeClient, target, async (attemptTo) => {
@@ -2123,7 +2147,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       }
       const askId = randomUUID();
       wait.onAttempt(askId);
-      reply = waitForReply(attemptTo, askId, wait.signal, () => activeClient.cancelAsk(askId), wait.deliveryState);
+      reply = waitForReply(attemptTo, askId, wait.signal, () => activeClient.cancelAsk(askId), wait.deliveryState, wait.softWait);
       reply.catch(() => undefined);
       const result = await activeClient.send(attemptTo, { ...payload, messageId: askId, expectsReply: true });
       if (!result.delivered) {
@@ -3518,10 +3542,13 @@ Usage:
                 details: { error: true },
               };
             }
+            const softWaitMs = Math.min(askWaitMs, askTimeoutMs);
+            const softWait = connectedClient.supportsFeature(ASK_DEFER_FEATURE) ? { waitMs: softWaitMs } : undefined;
             const sent = await askWithNamePrefixFallback(connectedClient, { rawTo: cwd ? "" : to!, firstTarget: sendTo, display: targetDisplay }, { text: message, attachments: pinFileAttachments(attachments), replyTo, supersedes, retryOf }, {
               signal: _signal,
               onAttempt: (askId) => { questionId = askId; },
               deliveryState: () => latestDeliveryState(questionId, deliveryState),
+              ...(softWait ? { softWait } : {}),
             });
             const { result: sendResult, display: askTarget, resolution } = sent;
 
@@ -3543,7 +3570,50 @@ Usage:
               messageId: sendResult.id,
               timestamp: Date.now(),
             });
-            const replyMessage = await sent.reply;
+            let replyMessage: Message;
+            try {
+              replyMessage = await sent.reply;
+            } catch (error) {
+              if (!(error instanceof AskWaitElapsedError)) {
+                throw error;
+              }
+              // The soft wait is over: the ask is still open at the broker. Ask it to defer
+              // the edge (a deferred ask permits reverse asks and stays replyable until the
+              // broker's timeout) and return control instead of failing the tool call.
+              const deferred = await connectedClient.deferAsk(sendResult.id);
+              if (_signal?.aborted) {
+                // The waiter's abort listener went with the waiter: an abort during the
+                // defer round trip still withdraws the ask instead of reporting it pending.
+                connectedClient.cancelAsk(sendResult.id);
+                return { content: [{ type: "text", text: "Cancelled" }], details: { error: true } };
+              }
+              const waitDescription = softWaitMs % 60000 === 0 && softWaitMs >= 60000
+                ? `${softWaitMs / 60000} minutes`
+                : softWaitMs % 1000 === 0
+                  ? `${softWaitMs / 1000} seconds`
+                  : `${softWaitMs}ms`;
+              if (!deferred) {
+                // Without the broker's confirmation the edge is gone (expired, or the broker
+                // refused): saying "stays open" would be a false success.
+                connectedClient.cancelAsk(sendResult.id);
+                const state = latestDeliveryState(questionId, deliveryState);
+                return {
+                  content: [{ type: "text", text: `No reply from ${askTarget}${resolution} within ${waitDescription}, and the broker did not confirm the ask (${sendResult.id}) as deferred; it is withdrawn. Last known delivery state: ${state}.` }],
+                  details: { error: true, recipientLabel: askTarget, messageId: sendResult.id, deliveryState: state, ...(target.projectPane ? { openedProjectPane: true, paneId: target.projectPane.paneId, projectRoot: target.projectPane.projectRoot } : {}) },
+                };
+              }
+              return {
+                content: [{ type: "text", text: `No reply from ${askTarget}${resolution} within ${waitDescription}. The ask (${sendResult.id}) stays open as a deferred ask: a late answer arrives as a normal message; use pending to see it.` }],
+                details: {
+                  recipientLabel: askTarget,
+                  pending: true,
+                  deferred: true,
+                  waitTimedOut: true,
+                  messageId: sendResult.id,
+                  ...(target.projectPane ? { openedProjectPane: true, paneId: target.projectPane.paneId, projectRoot: target.projectPane.projectRoot } : {}),
+                },
+              };
+            }
             const replyText = replyMessage.content.text;
             const replyAttachments = replyMessage.content.attachments?.length
               ? formatAttachments(replyMessage.content.attachments)
@@ -3652,10 +3722,10 @@ Usage:
           }
 
           const now = Date.now();
-          const lines = pendingAsks.map(({ from, message, receivedAt }) => {
+          const lines = pendingAsks.map(({ from, message, receivedAt, deferredAt }) => {
             const preview = message.content.text.replace(/\s+/g, " ").slice(0, 80);
             const elapsedSeconds = Math.max(0, Math.floor((now - receivedAt) / 1000));
-            return `- ${from.name || from.id} · ${message.id} · ${elapsedSeconds}s ago · ${preview}`;
+            return `- ${from.name || from.id} · ${message.id} · ${elapsedSeconds}s ago${deferredAt ? " · deferred" : ""} · ${preview}`;
           });
           return {
             content: [{ type: "text", text: `**Pending asks:**\n${lines.join("\n")}` }],

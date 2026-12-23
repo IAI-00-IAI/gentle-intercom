@@ -7,10 +7,13 @@ import { defaultMachineName } from "./cross-machine-envelope.ts";
 import { envRenamed } from "./env-compat.ts";
 
 const DEFAULT_ASK_TIMEOUT_MS = 10 * 60 * 1000;
+const DEFAULT_ASK_WAIT_MS = 30 * 1000;
 const INTERCOM_SCOPE_ID_ENV = "GENTLE_INTERCOM_SCOPE_ID";
 const LEGACY_INTERCOM_SCOPE_ID_ENV = "PI_INTERCOM_SCOPE_ID";
 const ASK_TIMEOUT_MS_ENV = "GENTLE_INTERCOM_ASK_TIMEOUT_MS";
 const LEGACY_ASK_TIMEOUT_MS_ENV = "PI_INTERCOM_ASK_TIMEOUT_MS";
+const ASK_WAIT_MS_ENV = "GENTLE_INTERCOM_ASK_WAIT_MS";
+const LEGACY_ASK_WAIT_MS_ENV = "PI_INTERCOM_ASK_WAIT_MS";
 
 export function getAskTimeoutMs(): number {
   const raw = envRenamed(ASK_TIMEOUT_MS_ENV, LEGACY_ASK_TIMEOUT_MS_ENV);
@@ -21,6 +24,20 @@ export function getAskTimeoutMs(): number {
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`${ASK_TIMEOUT_MS_ENV} must be a positive integer number of milliseconds`);
+  }
+  return value;
+}
+
+/** How long `ask` waits for a prompt reply before deferring it to the background. */
+export function getAskWaitMs(): number {
+  const raw = envRenamed(ASK_WAIT_MS_ENV, LEGACY_ASK_WAIT_MS_ENV);
+  if (raw === undefined || raw === "") {
+    return DEFAULT_ASK_WAIT_MS;
+  }
+
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`${ASK_WAIT_MS_ENV} must be a positive integer number of milliseconds`);
   }
   return value;
 }

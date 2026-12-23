@@ -584,7 +584,7 @@ test("opt-in TCP broker requires endpoint state and evicts silent clients", { co
     assert.deepEqual(registerMessages, [{
       type: "registered",
       sessionId: "authorized-tcp-client",
-      features: ["extension-bus-v1", "exact-send-v1"],
+      features: ["extension-bus-v1", "exact-send-v1", "ask-defer-v1"],
     }]);
 
     // TCP retains #164's half-open-peer cleanup, unlike local pipes/Unix sockets.
@@ -5000,38 +5000,107 @@ test("failed replies do not clear broker mutual-ask edges", { concurrency: false
   }
 });
 
-test("regular intercom ask timeout reports message id and delivery state", { concurrency: false }, async () => {
-  const previousTimeout = process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS;
-  process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS = "50";
+test("an ask that outlives the soft wait is deferred, stays answerable, and tells the recipient", { concurrency: false }, async () => {
+  const previousWait = process.env.GENTLE_INTERCOM_ASK_WAIT_MS;
+  process.env.GENTLE_INTERCOM_ASK_WAIT_MS = "50";
   const { default: piIntercomExtension } = await import("./index.ts");
   const { planner, cleanup } = await setupClients();
-  const senderHarness = createExtensionHarness("timeout-worker", { sessionId: "session-timeout-worker" });
-  const receiverHarness = createExtensionHarness("timeout-target", { sessionId: "session-timeout-target", hasUI: true });
+  const senderHarness = createExtensionHarness("defer-worker", { sessionId: "session-defer-worker" });
+  const receiverHarness = createExtensionHarness("defer-target", { sessionId: "session-defer-target", hasUI: true });
 
   try {
     piIntercomExtension(senderHarness.pi as never);
     piIntercomExtension(receiverHarness.pi as never);
     await senderHarness.emitLifecycle("session_start");
     await receiverHarness.emitLifecycle("session_start");
-    await waitForSessionByName(planner, "timeout-target");
+    await waitForSessionByName(planner, "defer-target");
     const intercomTool = senderHarness.tools.find((tool) => tool.name === "intercom")!;
+    const receiverTool = receiverHarness.tools.find((tool) => tool.name === "intercom")!;
 
-    const result = await intercomTool.execute("ask-timeout", { action: "ask", to: "timeout-target", message: "Will this time out?" }, new AbortController().signal, undefined, senderHarness.ctx);
+    const result = await intercomTool.execute("ask-defer", { action: "ask", to: "defer-target", message: "Will this defer?" }, new AbortController().signal, undefined, senderHarness.ctx);
 
-    assert.equal(result.details?.error, true);
-    assert.equal(result.details?.deliveryState, "injected");
-    assert.match(result.content[0]?.text ?? "", new RegExp(String(result.details?.messageId)));
-    assert.match(result.content[0]?.text ?? "", /Last known delivery state: injected/);
-    assert.match(result.content[0]?.text ?? "", /not cancellation/);
+    assert.equal(result.details?.error, undefined);
+    assert.equal(result.details?.pending, true);
+    assert.equal(result.details?.deferred, true);
+    assert.equal(result.details?.waitTimedOut, true);
+    const askId = String(result.details?.messageId);
+    assert.match(result.content[0]?.text ?? "", new RegExp(askId));
+    assert.match(result.content[0]?.text ?? "", /stays open/);
     assert.equal(receiverHarness.sentMessages.length, 1);
+
+    let pendingText = "";
+    for (let attempt = 0; attempt < 40 && !pendingText.includes("deferred"); attempt += 1) {
+      const pendingResult = await receiverTool.execute("pending", { action: "pending" }, new AbortController().signal, undefined, receiverHarness.ctx);
+      pendingText = pendingResult.content[0]?.text ?? "";
+      if (!pendingText.includes("deferred")) await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.match(pendingText, /deferred/, "the recipient must see the ask as deferred in pending");
+
+    const replyResult = await receiverTool.execute("late-reply", { action: "reply", replyTo: askId, message: "late answer" }, new AbortController().signal, undefined, receiverHarness.ctx);
+    assert.equal(replyResult.details?.error, undefined);
+    await waitForCondition(
+      () => senderHarness.sentMessages.some((entry) => String(entry.message.content ?? "").includes("late answer")),
+      "the late answer reaches the asker as a normal message",
+    );
   } finally {
-    if (previousTimeout === undefined) {
-      delete process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS;
+    if (previousWait === undefined) {
+      delete process.env.GENTLE_INTERCOM_ASK_WAIT_MS;
     } else {
-      process.env.GENTLE_INTERCOM_ASK_TIMEOUT_MS = previousTimeout;
+      process.env.GENTLE_INTERCOM_ASK_WAIT_MS = previousWait;
     }
     await senderHarness.emitLifecycle("session_shutdown");
     await receiverHarness.emitLifecycle("session_shutdown");
+    await cleanup();
+  }
+});
+
+test("a deferred ask frees the pair: reverse ask allowed and the reply still closes it", { concurrency: false }, async () => {
+  const { planner, orchestrator, cleanup } = await setupClients();
+  try {
+    const asked = await planner.send("orchestrator", { messageId: "defer-edge-1", text: "question?", expectsReply: true });
+    assert.equal(asked.delivered, true);
+    const refusedReverse = await orchestrator.send("planner", { messageId: "reverse-blocked", text: "back?", expectsReply: true });
+    assert.equal(refusedReverse.delivered, false);
+    assert.equal(refusedReverse.code, "E_MUTUAL_ASK");
+
+    assert.equal(await planner.deferAsk("defer-edge-1"), true);
+    assert.equal(await planner.deferAsk("defer-edge-1"), false, "a second defer has nothing to change");
+
+    const reverse = await orchestrator.send("planner", { messageId: "reverse-allowed", text: "back?", expectsReply: true });
+    assert.equal(reverse.delivered, true);
+
+    const lateReply = once(planner, "message") as Promise<[SessionInfo, Message]>;
+    const replied = await orchestrator.send("planner", { messageId: "late-reply-1", replyTo: "defer-edge-1", text: "the answer" });
+    assert.equal(replied.delivered, true);
+    const [, received] = await lateReply;
+    assert.equal(received.replyTo, "defer-edge-1");
+    assert.equal(received.lateReplyTo, undefined, "a deferred ask is still open, so its reply is not a late reply");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a client that did not advertise ask-defer receives no ask_deferred frame", { concurrency: false }, async () => {
+  const { planner, cleanup } = await setupClients();
+  try {
+    const raw = await connectRawRegistered("raw-old-client", "raw-old");
+    const { createMessageReader } = await import("./broker/framing.ts");
+    const frames: Array<Record<string, unknown>> = [];
+    raw.socket.on("data", createMessageReader((msg) => {
+      frames.push(msg as Record<string, unknown>);
+    }, () => undefined));
+    const asked = await planner.send("raw-old-client", { messageId: "ask-raw-1", text: "q?", expectsReply: true });
+    assert.equal(asked.delivered, true);
+    assert.equal(await planner.deferAsk("ask-raw-1"), true);
+    const followUp = await planner.send("raw-old-client", { messageId: "sync-raw-1", text: "sync" });
+    assert.equal(followUp.delivered, true);
+    await waitForCondition(
+      () => frames.some((frame) => typeof frame.message === "object" && frame.message !== null && (frame.message as Record<string, unknown>).id === "sync-raw-1"),
+      "raw client receives the sync message",
+    );
+    assert.equal(frames.some((frame) => frame.type === "ask_deferred"), false, "an old client would die on an unknown broker frame");
+    raw.socket.destroy();
+  } finally {
     await cleanup();
   }
 });

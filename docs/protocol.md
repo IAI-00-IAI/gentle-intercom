@@ -328,3 +328,30 @@ file."** A line number is not an invariant. The assertion in §2.3 is.
 
 **[?] open in this document:** whether `cross-machine-*.ts` works between two real
 machines (§3). Nothing else.
+
+## 7. Deferred asks (`ask-defer-v1`)
+
+An `ask` used to wait its whole timeout (10 minutes by default) and then withdraw the ask at
+the broker. Now it waits a short soft window (`GENTLE_INTERCOM_ASK_WAIT_MS`, 30 seconds by
+default) and, if no reply arrived, asks the broker to **defer** the ask edge instead of
+cancelling it. The tool returns at once (`pending: true`, `deferred: true`, `messageId`), the
+ask stays answerable until the broker's own timeout (`GENTLE_INTERCOM_ASK_TIMEOUT_MS`, 10
+minutes), a deferred edge no longer blocks a reverse ask, and a late answer arrives as a
+normal message. `contact_supervisor` keeps the blocking wait; the CLI keeps its own 120 s
+timeout and cancels.
+
+**It is an additive change inside protocol v1**, gated by capability so that an old peer
+never receives a frame it cannot parse:
+
+- `registered.features` (broker → client) now includes `ask-defer-v1`. A new client only
+  sends `defer_ask` when the broker advertised it (`client.ts` `deferAsk`); against an older
+  broker it keeps the old hard timeout and withdraws the ask.
+- The client `register` message carries an optional `features` list (`client.ts`). The broker
+  sends `ask_deferred` only to a recipient that advertised `ask-defer-v1`; an old client would
+  treat the unknown broker frame as a protocol error (`client.ts` throws on unknown types).
+- New frames: `defer_ask { messageId, requestId }` (client → broker),
+  `ask_control_result { requestId, action: "defer", messageId, applied }` (broker → asker) and
+  `ask_deferred { messageId, fromSessionId }` (broker → recipient). No existing message shape
+  changes, and the broker's `AskEdge` gains `state: "blocking" | "deferred"`; the mutual-ask
+  check only counts blocking edges (`broker.ts`).
+- Deferred edges are in memory like every other ask edge today: a broker restart drops them.

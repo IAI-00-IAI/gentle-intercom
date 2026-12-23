@@ -1,23 +1,18 @@
 {
   "name": "gentle-intercom",
-  "version": "0.20.8",
+  "version": "0.20.9",
   "description": "Federated agent-to-agent channel for Pi sessions: send, ask and reply across machines, with the broker, the CLI and the roster.",
   "keywords": [
-    "pi-package",
     "pi-extension",
-    "pi-coding-agent",
+    "intercom",
     "pi",
-    "remote-control",
-    "remote-agent",
     "companion",
     "gentle-shell",
     "gentle-pi",
-    "session-dashboard",
-    "developer-tools",
-    "mobile",
+    "gentle-shell-extension",
     "gentle-shell-package",
     "gentle-hub-project",
-    "gentle-shell-extension"
+    "pi-package"
   ],
   "homepage": "https://github.com/IAI-00-IAI/gentle-intercom#readme",
   "repository": {
@@ -28,7 +23,7 @@
     "url": "https://github.com/IAI-00-IAI/gentle-intercom/issues"
   },
   "author": "Ricardo Garicano Arenas (rgaricano) <rgaricano@gmail.com>",
-  "license": "AGPL-3.0-only",
+  "license": "AGPL-3.0",
   "type": "module",
   "main": "src/index.ts",
   "bin": {

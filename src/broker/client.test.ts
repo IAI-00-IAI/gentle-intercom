@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { IntercomClient } from "./client.ts";
+import { ASK_DEFER_FEATURE } from "../types.ts";
 
 test("validated session lifecycle messages reach broker-message subscribers", () => {
   const client = new IntercomClient();
@@ -80,4 +81,70 @@ test("cancelAsk ignores synchronous socket write failures", () => {
   };
 
   assert.doesNotThrow(() => client.cancelAsk("ask-1"));
+});
+
+test("deferAsk is a no-op when the broker did not advertise ask-defer", async () => {
+  const client = new IntercomClient();
+  (client as any)._sessionId = "session-1";
+  (client as any)._features = new Set<string>();
+  let writes = 0;
+  (client as any).socket = {
+    destroyed: false,
+    writableEnded: false,
+    writable: true,
+    writableLength: 0,
+    write() {
+      writes += 1;
+      return true;
+    },
+  };
+
+  assert.equal(await client.deferAsk("ask-1"), false);
+  assert.equal(writes, 0, "an unknown defer_ask frame would kill the socket on an older broker");
+});
+
+test("deferAsk asks the broker and resolves the control result", async () => {
+  const client = new IntercomClient();
+  (client as any)._sessionId = "session-1";
+  (client as any)._features = new Set([ASK_DEFER_FEATURE]);
+  const written: Buffer[] = [];
+  (client as any).socket = {
+    destroyed: false,
+    writableEnded: false,
+    writable: true,
+    writableLength: 0,
+    write(chunk: Buffer) {
+      written.push(Buffer.from(chunk));
+      return true;
+    },
+  };
+
+  const pending = client.deferAsk("ask-1");
+  const frame = written[0]!;
+  const length = frame.readUInt32BE(0);
+  const sent = JSON.parse(frame.subarray(4, 4 + length).toString("utf8"));
+  assert.equal(sent.type, "defer_ask");
+  assert.equal(sent.messageId, "ask-1");
+  assert.equal(typeof sent.requestId, "string");
+
+  (client as any).handleBrokerMessage({ type: "ask_control_result", requestId: sent.requestId, action: "defer", messageId: "ask-1", applied: true });
+  assert.equal(await pending, true);
+});
+
+test("ask control messages are validated and ask_deferred reaches subscribers", () => {
+  const client = new IntercomClient();
+  (client as any)._sessionId = "session-1";
+  const deferred: Array<[string, string]> = [];
+  client.on("ask_deferred", (messageId: string, fromSessionId: string) => deferred.push([messageId, fromSessionId]));
+
+  (client as any).handleBrokerMessage({ type: "ask_deferred", messageId: "ask-1", fromSessionId: "session-2" });
+  assert.deepEqual(deferred, [["ask-1", "session-2"]]);
+  assert.throws(
+    () => (client as any).handleBrokerMessage({ type: "ask_control_result", requestId: "r", action: "defer", messageId: "ask-1", applied: "yes" }),
+    /Invalid ask_control_result/,
+  );
+  assert.throws(
+    () => (client as any).handleBrokerMessage({ type: "ask_deferred", messageId: "ask-1" }),
+    /Invalid ask_deferred/,
+  );
 });

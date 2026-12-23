@@ -1,10 +1,15 @@
 /**
- * An ask that times out must tell the broker, or the pair stays blocked.
+ * An ask that outlives its wait must not leave the pair blocked or silently withdrawn.
  *
  * The defect this pins: the client gave up at its own timeout and cleaned only its own
  * state, while the broker kept the ask edge until its own -- much longer -- timeout. In
  * that window the pair was refused as "target session is already waiting for a reply",
  * about a question the asker had already abandoned.
+ *
+ * The fix is a soft wait: the ask waits a short window for a prompt reply, then asks the
+ * broker to defer the edge instead of cancelling it. The ask stays answerable until the
+ * broker's own timeout, and a late answer arrives as a normal message. Only an older
+ * broker without ask-defer falls back to the hard timeout that withdraws the ask.
  *
  * The wait lives inside a closure in index.ts, so this is a structural test: it fails
  * if the call is removed, which is the failure it exists to catch. Same shape as
@@ -21,36 +26,69 @@ const INDEX = readFileSync(join(ROOT, "index.ts"), "utf8");
 const CLI = readFileSync(join(ROOT, "cli.ts"), "utf8");
 const CONFIG = readFileSync(join(ROOT, "config.ts"), "utf8");
 
-/** The body of the waiter's setTimeout, from its opening line to its closing `}, askTimeoutMs)`. */
+/** The body of the waiter's setTimeout, from its opening line to its closing `}, waitMs)`. */
 function timeoutBlock(): string {
   const start = INDEX.indexOf("const timeout = setTimeout(() => {");
   assert.ok(start >= 0, "the waiter timeout must exist");
-  const end = INDEX.indexOf("}, askTimeoutMs);", start);
-  assert.ok(end > start, "the waiter timeout must close on askTimeoutMs");
+  const end = INDEX.indexOf("}, waitMs);", start);
+  assert.ok(end > start, "the waiter timeout must close on waitMs");
   return INDEX.slice(start, end);
 }
 
-test("the waiter timeout tells the broker, so the pair is not left refused", () => {
+test("a soft wait hands the ask to the broker instead of cancelling it", () => {
   const block = timeoutBlock();
-
-  assert.match(
-    block,
-    /cancelOnAbort\?\.\(\);/,
-    "a timeout must cancel the ask at the broker: without it the edge outlives the asker's patience",
-  );
+  const soft = block.indexOf("if (softWait) {");
+  assert.ok(soft >= 0, "the waiter must branch on the soft wait");
+  const softEnd = block.indexOf("return;", soft);
+  assert.ok(softEnd > soft, "the soft branch must return without falling into the hard path");
+  const softBranch = block.slice(soft, softEnd);
+  assert.match(softBranch, /AskWaitElapsedError/, "a soft timeout rejects with the defer signal, not a plain error");
+  assert.doesNotMatch(softBranch, /cancelOnAbort/, "a soft timeout must not withdraw the ask it is about to defer");
 });
 
-test("the cancellation happens before the waiter is rejected", () => {
+test("the hard timeout still withdraws the ask when the broker cannot defer", () => {
   const block = timeoutBlock();
-  const cancel = block.indexOf("cancelOnAbort?.()");
-  const reject = block.indexOf("rejectReplyWaiter");
-
-  assert.ok(cancel >= 0, "the cancel call must be present");
-  assert.ok(reject >= 0, "the rejection must be present");
-  assert.ok(
-    cancel < reject,
-    "the broker must be told before the local waiter is torn down, or the rejection could race the cancel",
+  const soft = block.indexOf("if (softWait) {");
+  const hardBranch = block.slice(block.indexOf("return;", soft));
+  assert.match(
+    hardBranch,
+    /cancelOnAbort\?\.\(\);/,
+    "without ask-defer a timeout must still tell the broker: otherwise the edge outlives the asker's patience",
   );
+  const cancel = hardBranch.indexOf("cancelOnAbort?.()");
+  const reject = hardBranch.indexOf("rejectReplyWaiter");
+  assert.ok(cancel >= 0 && reject >= 0, "the hard path must cancel and reject");
+  assert.ok(cancel < reject, "the broker must be told before the local waiter is torn down");
+});
+
+test("the ask action defers the broker edge and reports the ask as pending", () => {
+  assert.match(
+    INDEX,
+    /connectedClient\.supportsFeature\(ASK_DEFER_FEATURE\)/,
+    "the soft wait is only used against a broker that advertised ask-defer",
+  );
+  assert.match(
+    INDEX,
+    /await connectedClient\.deferAsk\(sendResult\.id\)/,
+    "when the soft wait elapses the asker must ask the broker to defer the edge",
+  );
+  assert.match(INDEX, /pending: true/, "the tool result must say the ask is still open");
+  assert.match(INDEX, /waitTimedOut: true/, "and that it timed out waiting, not failed");
+});
+
+test("the defer round trip honours an abort and a refused defer", () => {
+  assert.match(
+    INDEX,
+    /const softWaitMs = Math\.min\(askWaitMs, askTimeoutMs\);/,
+    "the soft wait must not outlive the broker timeout",
+  );
+  const defer = INDEX.indexOf("const deferred = await connectedClient.deferAsk(sendResult.id);");
+  assert.ok(defer >= 0, "the defer call must exist");
+  const after = INDEX.slice(defer, INDEX.indexOf("const replyText = replyMessage.content.text;", defer));
+  assert.match(after, /if \(_signal\?\.aborted\) \{/, "an abort during the defer round trip must still withdraw the ask");
+  assert.match(after, /connectedClient\.cancelAsk\(sendResult\.id\)/, "an abort or a refused defer must cancel the ask");
+  assert.match(after, /if \(!deferred\) \{/, "a broker that did not confirm the defer must not be reported as a pending success");
+  assert.match(after, /error: true/, "a refused defer is an error, not a pending ask");
 });
 
 test("the abort path still cancels too, so both ways out agree", () => {
@@ -59,52 +97,29 @@ test("the abort path still cancels too, so both ways out agree", () => {
   assert.match(
     abortBlock.slice(0, end),
     /cancelOnAbort\?\.\(\)/,
-    "abort and timeout are two ways of giving up, and both must withdraw the ask",
+    "an explicit abort withdraws the ask; only a timeout defers it",
   );
 });
 
-test("the two ask timeouts do not share a name, because they are not the same number", () => {
+test("the ask wait, the ask timeout and the CLI timeout are three different numbers", () => {
   const cliConstant = /export const (DEFAULT_\w*ASK_TIMEOUT_MS) = (\d[\d_]*)/.exec(CLI);
   const configConstant = /const (DEFAULT_ASK_TIMEOUT_MS) = ([^;]+);/.exec(CONFIG);
+  const waitConstant = /const (DEFAULT_ASK_WAIT_MS) = ([^;]+);/.exec(CONFIG);
 
   assert.ok(cliConstant, "the CLI must declare its timeout");
   assert.ok(configConstant, "the broker must declare its timeout");
-  assert.notEqual(
-    cliConstant[1],
-    configConstant[1],
+  assert.ok(waitConstant, "the extension must declare its soft wait");
+  assert.equal(
+    new Set([cliConstant[1], configConstant[1], waitConstant[1]]).size,
+    3,
     "one name for two different values is how a reader stops being able to tell which is which",
   );
-});
 
-test("the CLI waits less than the broker holds, and says so", () => {
-  const cliValue = Number(/export const DEFAULT_CLI_ASK_TIMEOUT_MS = ([\d_]+)/.exec(CLI)?.[1]?.replace(/_/g, ""));
-  assert.equal(cliValue, 120_000, "the CLI waits two minutes");
-
-  assert.match(
-    CONFIG,
-    /10 \* 60 \* 1000/,
-    "the broker holds ten minutes, which is what makes the cancel on timeout necessary rather than tidy",
-  );
-  assert.ok(
-    cliValue < 10 * 60 * 1000,
-    "a person at a terminal should not sit ten minutes, so the CLI is deliberately shorter",
-  );
-});
-
-test("the timeout message describes what actually happens now", () => {
-  const block = timeoutBlock();
-
-  assert.match(block, /withdrawn/, "the ask is withdrawn from the broker");
-  assert.match(
-    block,
-    /may still answer it/,
-    "and the message was delivered, so the recipient may still answer -- the two facts are separate",
-  );
-  assert.doesNotMatch(
-    block,
-    /This waiter timeout is not cancellation/,
-    "the old text said it was not a cancellation; after this change that sentence would be false",
-  );
+  assert.match(CONFIG, /const DEFAULT_ASK_WAIT_MS = 30 \* 1000;/, "the soft wait is thirty seconds");
+  assert.match(CONFIG, /const DEFAULT_ASK_TIMEOUT_MS = 10 \* 60 \* 1000;/, "the broker holds ten minutes");
+  assert.match(CLI, /export const DEFAULT_CLI_ASK_TIMEOUT_MS = 120_000/, "the CLI waits two minutes");
+  assert.match(CONFIG, /GENTLE_INTERCOM_ASK_WAIT_MS/);
+  assert.match(CONFIG, /GENTLE_INTERCOM_ASK_TIMEOUT_MS/);
 });
 
 test("the CLI cancels its ask too, on its own path", () => {
