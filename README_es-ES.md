@@ -115,6 +115,11 @@ sin otras extensiones de intercom. Instalación por host y lo que suele fallar
 (`PI_CODING_AGENT_DIR`): [`docs/mcp-install_es-ES.md`](docs/mcp-install_es-ES.md)
 ([inglés](docs/mcp-install.md)). Sin wake: el modelo del host lee la cola con `intercom_pending`.
 
+Ejemplos listos para copiar de las tres puertas (herramienta `intercom` de Pi, herramientas MCP
+`intercom_*`, CLI `gentle-intercom`), una receta de seis pasos para probar el canal de extremo a
+extremo y los fallos típicos: [`docs/usage-examples_es-ES.md`](docs/usage-examples_es-ES.md)
+([inglés](docs/usage-examples.md)).
+
 ## Qué hay en el README inglés
 
 **Este documento cubre lo que alguien necesita para decidir si instala.** **El

@@ -74,7 +74,7 @@ Pi-intercom also integrates well with [pi-subagents](https://github.com/nicobail
 
 ## In One Minute
 
-Each pi session that has `gentle-intercom` loaded and enabled connects to a tiny local broker over a local IPC transport. The broker keeps track of connected sessions and routes direct messages to the one you target by name or session ID. The extension gives you both a tool (`intercom`) and a small overlay UI (`/intercom` or `Alt+M`). Incoming messages are rendered inline inside the recipient session, can trigger a turn immediately by default, and are also stored in Pi session history as extension entries. If you want a stricter local trust posture, `inboundTrigger` can reduce or disable auto-triggering.
+Each pi session that has `gentle-intercom` loaded and enabled connects to a tiny local broker over a local IPC transport. The broker keeps track of connected sessions and routes direct messages to the one you target by name or session ID. The extension gives you both a tool (`intercom`) and a small overlay UI (`/gi-intercom` or `Alt+M`). Incoming messages are rendered inline inside the recipient session, can trigger a turn immediately by default, and are also stored in Pi session history as extension entries. If you want a stricter local trust posture, `inboundTrigger` can reduce or disable auto-triggering.
 
 ## Install
 
@@ -173,17 +173,17 @@ If a session is unnamed, gentle-intercom exposes a collision-resistant runtime-o
 
 ### Name your current session
 
-Use `/alias <name>` as a gentle-intercom-friendly way to name the current session:
+Use `/gi-alias <name>` as a gentle-intercom-friendly way to name the current session:
 
 ```text
-/alias api-worker
+/gi-alias api-worker
 ```
 
 The alias is Pi's session name, so it is persisted in the session and immediately
 published to gentle-intercom peers. Session lists, send/reply results, overlays, and
-incoming message headers use it when available. In an interactive UI, `/alias`
-or `/alias menu` opens an input for the current session's alias; it does not
-rename other sessions. Use `/alias <name>` in non-UI modes.
+incoming message headers use it when available. In an interactive UI, `/gi-alias`
+or `/gi-alias menu` opens an input for the current session's alias; it does not
+rename other sessions. Use `/gi-alias <name>` in non-UI modes.
 
 ### Use from MCP hosts (Claude Code, Codex, OpenCode, Grok Build, AGY)
 
@@ -200,11 +200,18 @@ second broker starts): see [`docs/mcp-install.md`](docs/mcp-install.md)
 ([Spanish](docs/mcp-install_es-ES.md)). No wake: the host's model reads queued
 messages with `intercom_pending`.
 
+### Examples and a channel test
+
+Copy-paste examples of the three ways in (Pi `intercom` tool, MCP `intercom_*`
+tools, `gentle-intercom` CLI), a six-step recipe to test the channel end to end
+and the usual failures: [`docs/usage-examples.md`](docs/usage-examples.md)
+([Spanish](docs/usage-examples_es-ES.md)).
+
 ## Quick Start
 
 ### From the Keyboard
 
-Press **Alt+M** or type `/intercom` to open the session list overlay:
+Press **Alt+M** or type `/gi-intercom` to open the session list overlay:
 
 1. **Select a session** — Use arrow keys to pick a target session
 2. **Compose message** — Write your message in the compose overlay
@@ -214,7 +221,7 @@ Press **h** on a highlighted session to hand this session over to it instead (se
 
 ### From the Agent
 
-The agent can list sessions and send messages using the `intercom` tool. Tool calls and results render as compact transcript rows so send/ask/reply flows are easy to scan. A recipient addressed by ID shows by its session name. Use `/intercom-id` to insert a handoff snippet for the current session's stable intercom target into the editor. For common patterns like planner-worker delegation, the bundled `gentle-intercom` skill provides copy-paste ready examples:
+The agent can list sessions and send messages using the `intercom` tool. Tool calls and results render as compact transcript rows so send/ask/reply flows are easy to scan. A recipient addressed by ID shows by its session name. Use `/gi-intercom-id` to insert a handoff snippet for the current session's stable intercom target into the editor. For common patterns like planner-worker delegation, the bundled `gentle-intercom` skill provides copy-paste ready examples:
 
 ```typescript
 // List active sessions
@@ -289,7 +296,7 @@ Open two terminals and start pi in each. Name them so they can find each other:
 
 ```
 # Terminal 1                    # Terminal 2
-/alias planner                 /alias worker
+/gi-alias planner                 /gi-alias worker
 ```
 
 Verify they see each other from either session:
@@ -416,12 +423,12 @@ Disconnects are detected by the heartbeats described in [How It Works](#how-it-w
 When you move work from one session to another, for example from a session in `gentle-intercom` to one already running in `pi-mcp-adapter`, a handover carries what the first session learned so the second one does not have to rediscover it.
 
 ```
-/handover
-/handover mcp-worker port the schema fix to the adapter
-/handover ~/dev/pi-mcp-adapter port the schema fix to the adapter
+/gi-handover
+/gi-handover mcp-worker port the schema fix to the adapter
+/gi-handover ~/dev/pi-mcp-adapter port the schema fix to the adapter
 ```
 
-`/handover` on its own opens a picker. It lists the other sessions on this machine, most recently active first, with their directory, model, status, and context use; context at 80% or more is highlighted. Your own session and subagent child sessions are hidden. "+ New session in a project path…" asks for a directory and opens a Herdr project pane there. "Fetch sessions from other machines" lists the Pi sessions on your enabled saved Herdr machines; it only runs when you choose it, because each machine is reached over SSH and can take a few seconds. Each machine shows its sessions or the reason it could not be reached. Type the optional next task in the field at the bottom (Tab moves between the list and the field), and press Enter to generate the handover. Pressing **h** on a session in the Alt+M list opens the same picker with that session selected.
+`/gi-handover` on its own opens a picker. It lists the other sessions on this machine, most recently active first, with their directory, model, status, and context use; context at 80% or more is highlighted. Your own session and subagent child sessions are hidden. "+ New session in a project path…" asks for a directory and opens a Herdr project pane there. "Fetch sessions from other machines" lists the Pi sessions on your enabled saved Herdr machines; it only runs when you choose it, because each machine is reached over SSH and can take a few seconds. Each machine shows its sessions or the reason it could not be reached. Type the optional next task in the field at the bottom (Tab moves between the list and the field), and press Enter to generate the handover. Pressing **h** on a session in the Alt+M list opens the same picker with that session selected.
 
 The first argument is the target: a session name, ID, ID prefix, or `name@machine`. A target starting with `/`, `./`, `../`, or `~/` is a project path; if no session is running there, gentle-intercom opens a Herdr project pane and starts Pi in it. The rest of the line is the next task and is optional. The command generates the handover, opens it in an editor for you to review and change, and sends it when you save.
 
@@ -436,7 +443,7 @@ What is sent: the current model reads this session's conversation, as Pi would s
 
 The receiver gets the handover as an ordinary intercom message asking it to act on the next task, so its `inboundTrigger` and `busyDelivery` settings decide when it starts: right away when idle, or at the next safe point when busy. The handover tells the receiver to treat it as a peer's report and to check its claims against the repository.
 
-Privacy: the summary is generated from your session transcript by your current model and provider, like compaction. The model is told to leave out secrets, tokens, credentials, and private keys, but review the text with `/handover` when the session handled sensitive material. `confirmSend: true` also applies to agent handovers.
+Privacy: the summary is generated from your session transcript by your current model and provider, like compaction. The model is told to leave out secrets, tokens, credentials, and private keys, but review the text with `/gi-handover` when the session handled sensitive material. `confirmSend: true` also applies to agent handovers.
 
 ## Workflow: Subagent-to-Supervisor Escalation
 
@@ -654,7 +661,7 @@ Pi-intercom publishes live session status automatically. Sessions register as `i
 
 Set `GENTLE_INTERCOM_SCOPE_ID` before starting Pi to opt a session into an opaque broker routing scope. The value is trimmed. Empty values are treated as unscoped. A scoped session can list, address by full ID, name, ID prefix, or cwd, receive presence and session lifecycle events, recover queued mailbox messages, and use extension-channel owner, publish, and state traffic only with sessions that registered the exact same scope. Scoped sessions and unscoped sessions do not cross this boundary. Existing unscoped behavior is unchanged when the variable is not set.
 
-`/intercom-pool <name>` moves a running session into a named pool, the same routing scope `GENTLE_INTERCOM_SCOPE_ID` sets. The session reconnects in that pool, so it only sees and messages sessions in the same pool. `/intercom-pool default` moves it back to the default pool, and `/intercom-pool` alone shows the current pool, which also appears in the `status` action and the `/intercom` overlay. Subagents launched afterwards join the same pool, and `/reload` keeps it. A new `pi` launch starts in the default pool unless you set the variable. The switch is refused while the session waits for a reply to its own ask. Messages already queued for the session in the old pool stay there.
+`/gi-intercom-pool <name>` moves a running session into a named pool, the same routing scope `GENTLE_INTERCOM_SCOPE_ID` sets. The session reconnects in that pool, so it only sees and messages sessions in the same pool. `/gi-intercom-pool default` moves it back to the default pool, and `/gi-intercom-pool` alone shows the current pool, which also appears in the `status` action and the `/gi-intercom` overlay. Subagents launched afterwards join the same pool, and `/reload` keeps it. A new `pi` launch starts in the default pool unless you set the variable. The switch is refused while the session waits for a reply to its own ask. Messages already queued for the session in the old pool stay there.
 
 By default, runtime state and config live under `~/.pi/agent/intercom`. If Pi is launched with `PI_CODING_AGENT_DIR`, gentle-intercom uses `$PI_CODING_AGENT_DIR/intercom` instead, including `config.json`, broker PID/lock files, sockets, and launcher state.
 
@@ -872,7 +879,7 @@ Use pi-messenger for multi-agent swarms working on a shared task. Use gentle-int
 │   │   └── …                  # wake, peer levels, capabilities, reclaim, tests
 │   └── ui/                    # overlays and their tests
 │       ├── session-list.ts    # Session selection overlay
-│       ├── handover-picker.ts # /handover session picker
+│       ├── handover-picker.ts # /gi-handover session picker
 │       ├── compose.ts         # Message composition overlay
 │       └── inline-message.ts  # Received message display
 └── skills/

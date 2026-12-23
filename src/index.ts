@@ -3858,7 +3858,7 @@ Usage:
         const currentAlias = pi.getSessionName()?.trim();
         notifyCommand(
           liveContext,
-          alias ? "The alias menu requires an interactive UI; use /alias <name>." : currentAlias ? `Session alias: ${currentAlias}` : "No session alias set. Use /alias <name>.",
+          alias ? "The alias menu requires an interactive UI; use /gi-alias <name>." : currentAlias ? `Session alias: ${currentAlias}` : "No session alias set. Use /gi-alias <name>.",
           alias ? "warning" : "info",
           commandGeneration,
         );
@@ -4157,17 +4157,17 @@ Usage:
   });
 
   pi.registerCommand("gi-intercom-pool", {
-    description: "Show or switch this session's intercom pool (usage: /intercom-pool, /intercom-pool <name>, or /intercom-pool default)",
+    description: "Show or switch this session's intercom pool (usage: /gi-intercom-pool, /gi-intercom-pool <name>, or /gi-intercom-pool default)",
     handler: async (args, ctx) => runIntercomPoolCommand(args, ctx),
   });
 
   pi.registerCommand("gi-alias", {
-    description: "Set the current session alias (usage: /alias <name> or /alias menu)",
+    description: "Set the current session alias (usage: /gi-alias <name> or /gi-alias menu)",
     handler: async (args, ctx) => setIntercomAlias(args, ctx),
   });
 
   pi.registerCommand("gi-handover", {
-    description: "Summarize this session and hand it over to another session (usage: /handover to pick a session, or /handover <target or project path> [next task])",
+    description: "Summarize this session and hand it over to another session (usage: /gi-handover to pick a session, or /gi-handover <target or project path> [next task])",
     handler: async (args, ctx) => runHandoverCommand(args, ctx),
   });
 

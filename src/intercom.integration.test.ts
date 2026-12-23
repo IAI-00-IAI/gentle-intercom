@@ -2557,7 +2557,7 @@ test("alias reports no-UI usage and current alias without hanging", { concurrenc
 
       output.length = 0;
       await aliasCommand("menu", harness.ctx);
-      assert.deepEqual(output, ["The alias menu requires an interactive UI; use /alias <name>."]);
+      assert.deepEqual(output, ["The alias menu requires an interactive UI; use /gi-alias <name>."]);
       assert.equal(harness.pi.getSessionName(), "no-ui-renamed");
     });
   } finally {

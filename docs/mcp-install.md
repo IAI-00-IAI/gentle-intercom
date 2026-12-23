@@ -2,13 +2,13 @@
 okf_version: "0.2"
 type: Guide
 title: Installing gentle-intercom-mcp in a host
-description: "How to connect Claude Code, Codex, OpenCode (and MCP-capable hosts such as Grok Build / AGY) to gentle-intercom through the lab MCP server, without installing any other intercom extension."
+description: "How to connect Claude Code, Codex, OpenCode (and MCP-capable hosts such as Grok Build / AGY) to gentle-intercom through the MCP server, without installing any other intercom extension."
 tags: [mcp, install, guide, intercom, lab]
 status: current
 author: "agent:laby"
 generated:
   by: "agent:laby"
-  at: "2026-12-22T20:30:00+01:00"
+  at: "2026-12-23T10:00:00+01:00"
 sources:
   - "gentle-intercom main @ a323c0a (merged from lab/agent-intercom-mcp)"
   - "Claude Code MCP docs (claude mcp add -- npx <pkg>)"
@@ -31,9 +31,42 @@ other intercom package is installed or required.
 Tools exposed: `intercom_list`, `intercom_status`, `intercom_send`,
 `intercom_ask`, `intercom_reply`, `intercom_pending`.
 
-## 2. Before touching the host: the command and the check
+## 2. Generic host configuration (any MCP host)
 
-The server entry point is the package's `src/mcp.mjs` (also published as the
+Install the package first — the server runs through its `tsx` dependency:
+
+```bash
+git clone https://github.com/IAI-00-IAI/gentle-intercom.git ~/gentle-intercom
+cd ~/gentle-intercom && npm install
+```
+
+Or install it globally from a pinned tag; the bin `gentle-intercom-mcp` lands on PATH:
+
+```bash
+npm install -g github:IAI-00-IAI/gentle-intercom#v0.20.8
+```
+
+Every MCP host that runs stdio servers takes the same three fields — command, args, env:
+
+```json
+{
+  "mcpServers": {
+    "gentle-intercom": {
+      "command": "node",
+      "args": ["/home/ricardo/gentle-intercom/src/mcp.mjs", "--name", "my-host-worker"],
+      "env": {
+        "PI_CODING_AGENT_DIR": "/home/ricardo/.gentle-shell/agent"
+      }
+    }
+  }
+}
+```
+
+With the global bin the same entry is `"command": "gentle-intercom-mcp"` and
+`"args": ["--name", "my-host-worker"]`. The sections below give each host's own
+declaration form (Claude Code, Codex, OpenCode, Grok Build, AGY).
+
+The server entry point is the package's `src/mcp.mjs` (also the
 `gentle-intercom-mcp` bin once the package is installed):
 
 ```bash
@@ -57,6 +90,8 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 
 Expected: `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"gentle-intercom-mcp","version":"0.1.0"}}}`.
 If this fails, nothing below will work.
+
+Examples of using the tools from a host, and a recipe to test the channel end to end: [usage-examples.md](usage-examples.md).
 
 ## 3. Claude Code
 
