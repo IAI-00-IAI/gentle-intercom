@@ -4,6 +4,8 @@
 —a través de [gentle-companion](https://github.com/IAI-00-IAI/gentle-companion)— entre sesiones
 de máquinas distintas, con los niveles de permiso que cada par se concede.
 
+[Read in English](README.md)
+
 ```text
 Local:      Alt+M o /gi-intercom para elegir una sesión y enviarle un mensaje
 Federado:   enviar a <sessionId>@fed:<huella>, y la respuesta vuelve a ti
@@ -55,27 +57,39 @@ conserva sin modificar en [LICENSE-MIT](./LICENSE-MIT).
 
 ## Instalación
 
-**Todavía no está en npm.** Está publicado como repositorio; el registro es una decisión aparte y
-no se ha tomado. Dos caminos, y una regla que evita que los dos envejezcan mal.
+**En npm y en el repositorio.** `gentle-intercom` está publicado en npm — última `0.20.9`, con
+procedencia (provenance) mediante trusted publishing — así que hay dos caminos, y una regla que
+evita que los dos envejezcan mal. (El tarball de npm de 0.20.9 todavía arrastra la frase vieja
+«todavía no está en npm» en su README; se corregirá en npm con la próxima release.)
 
 **Dentro de un agente de gentle-shell** — la extensión y su skill, donde el shell las busca:
+
+```bash
+gentle-shell install npm:gentle-intercom@0.20.9
+```
+
+`gentle-shell` reenvía `install` a `pi install`, así que `pi install npm:gentle-intercom@0.20.9` es
+el mismo comando desde un Pi sin shell. Desde el repositorio, en cambio, fijando la etiqueta:
 
 ```bash
 gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.9
 ```
 
-`gentle-shell` reenvía `install` a `pi install`, así que desde un Pi sin shell es el mismo comando.
-Añade el paquete a `settings.json`; el skill llega como `skills/gentle-intercom/SKILL.md`.
+En cualquiera de los dos casos añade el paquete a `settings.json`; el skill llega como
+`skills/gentle-intercom/SKILL.md`.
 
 **En las dependencias de un proyecto** — para un árbol que lo incorpore:
 
 ```bash
-npm install github:IAI-00-IAI/gentle-intercom#v0.20.9
+npm install gentle-intercom@0.20.9
 ```
 
+O desde el repositorio: `npm install github:IAI-00-IAI/gentle-intercom#v0.20.9`.
+
 **Dos gramáticas, y no son intercambiables:** `git:host/ruta@ref` para el instalador de Pi,
-`host/ruta#ref` para npm. **La forma de npm pasada al instalador es un error de especificación, no
-un paquete.**
+`host/ruta#ref` para npm a secas — y, al instalar desde el registro a través de Pi, `npm:pkg@version`.
+**La forma de npm a secas (`pkg@version`) pasada al instalador de Pi es un error de especificación,
+no un paquete.**
 
 **Sin referencia** — `gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom` — sigue la
 punta de la rama por defecto. Vale para seguir el proyecto y aquí no:
@@ -94,8 +108,9 @@ ninguna puede ver por qué falla el `ask`.
 
 **Una versión escrita dentro de un documento caduca por diseño, y ésta caducó: decía `v0.20.0`
 cuando ya estaba la `v0.20.3`, y copiarla instalaba una build sin la dirección de vuelta, sin el
-skill que nombra `@fed:` y sin el `ask` asíncrono.** **Fija una etiqueta o un commit; una rama que
-se mueve es un paquete cuya versión no dice nada.**
+skill que nombra `@fed:` y sin el `ask` asíncrono.** Las líneas de arriba están fijadas a `0.20.9`;
+antes de copiarlas, lee la actual con `npm view gentle-intercom version`. **Fija una etiqueta o una
+versión; una rama que se mueve es un paquete cuya versión no dice nada.**
 
 ```bash
 npm install          # OBLIGATORIO. Sin esto el broker no arranca y el canal falla con

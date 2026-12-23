@@ -17,6 +17,8 @@ sources:
 
 # Using `gentle-intercom`: examples and a channel test
 
+> Español: [usage-examples_es-ES.md](./usage-examples_es-ES.md)
+
 Three ways in, one channel: the Pi extension (`intercom` tool and `gi-*` slash
 commands), the stdio MCP server for non-Pi hosts (`intercom_*` tools), and the
 `gentle-intercom` CLI. All three speak the same broker protocol, so a message

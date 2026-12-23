@@ -8,18 +8,21 @@ status: current
 author: "agent:laby"
 generated:
   by: "agent:laby"
-  at: "2026-12-23T10:00:00+01:00"
+  at: "2026-12-23T11:00:00+01:00"
 sources:
   - "gentle-intercom main @ a323c0a (fusionado desde lab/agent-intercom-mcp)"
   - "Claude Code MCP docs (claude mcp add -- npx <pkg>)"
   - "openai/codex codex-rs/cli/src/mcp_cmd.rs (codex mcp add ... -- <COMMAND>)"
   - "opencode.ai/docs/mcp-servers (muestra mcp.servers.<name>; la CLI 1.19.6 escribe mcp.<name>)"
   - "Verificado en vivo 2026-12-22: cliente @modelcontextprotocol/sdk, Claude Code 2.1.356, Codex CLI 0.179.0, OpenCode CLI 1.19.6"
+  - "registro npm 2026-12-23: gentle-intercom latest 0.20.9; bins gentle-intercom y gentle-intercom-mcp"
   - "docs.grok.com/build/features/mcp-servers (grok mcp add ... -- cmd; ~/.grok/config.toml)"
   - "antigravity.google/docs/mcp/ (agy mcp add --type stdio NAME -- cmd; ~/.gemini/config/mcp_config.json)"
 ---
 
 # Instalar `gentle-intercom-mcp` en un host
+
+> English: [mcp-install.md](./mcp-install.md)
 
 ## 1. Qué es
 
@@ -33,17 +36,21 @@ Herramientas expuestas: `intercom_list`, `intercom_status`, `intercom_send`,
 
 ## 2. Configuración genérica de host (cualquier host MCP)
 
-Instala primero el paquete — el servidor arranca a través de su dependencia `tsx`:
+El paquete está publicado en npm (lee la versión actual con
+`npm view gentle-intercom version`). Instalarlo globalmente deja los dos bins en
+el PATH, `gentle-intercom` y `gentle-intercom-mcp`. Fija la versión que hayas
+verificado; una etiqueta que se mueve no dice nada:
+
+```bash
+npm view gentle-intercom version          # p. ej. 0.20.9
+npm install -g gentle-intercom@<version>
+```
+
+O ejecútalo desde un clon; el servidor arranca a través de su dependencia `tsx`:
 
 ```bash
 git clone https://github.com/IAI-00-IAI/gentle-intercom.git ~/gentle-intercom
 cd ~/gentle-intercom && npm install
-```
-
-O instálalo globalmente desde una etiqueta fija; el bin `gentle-intercom-mcp` queda en el PATH:
-
-```bash
-npm install -g github:IAI-00-IAI/gentle-intercom#v0.20.8
 ```
 
 Todo host MCP que ejecute servidores stdio usa los mismos tres campos — comando, args, entorno:
@@ -62,7 +69,7 @@ Todo host MCP que ejecute servidores stdio usa los mismos tres campos — comand
 }
 ```
 
-Con el bin global la misma entrada es `"command": "gentle-intercom-mcp"` y
+Con la instalación por npm la misma entrada es `"command": "gentle-intercom-mcp"` y
 `"args": ["--name", "my-host-worker"]`. Las secciones siguientes dan la forma de
 declaración propia de cada host (Claude Code, Codex, OpenCode, Grok Build, AGY).
 

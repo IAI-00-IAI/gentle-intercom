@@ -8,6 +8,8 @@
 and — through [gentle-companion](https://github.com/IAI-00-IAI/gentle-companion) — between
 sessions on different machines, with the permission levels the peers grant each other.
 
+[Leer en español](README_es-ES.md)
+
 ```text
 Local:      press Alt+M or run /gi-intercom to pick a session and send a message
 Federated:  send to <sessionId>@fed:<fingerprint>, and the answer comes back to you
@@ -78,27 +80,37 @@ Each pi session that has `gentle-intercom` loaded and enabled connects to a tiny
 
 ## Install
 
-**Not on npm yet.** It is published as a repository; the registry is a separate decision and has
-not been taken. Two ways in, and one rule that keeps both of them from ageing badly.
+**On npm and in the repository.** `gentle-intercom` is published on npm — latest `0.20.9`, with
+provenance through trusted publishing — so there are two ways in, and one rule that keeps both of
+them from ageing badly. (The npm tarball of 0.20.9 still carries the old "not on npm" sentence in
+its README; it will be corrected on npm with the next release.)
 
 **Into a gentle-shell agent** — the extension and its skill, where the shell looks for them:
+
+```bash
+gentle-shell install npm:gentle-intercom@0.20.9
+```
+
+`gentle-shell` forwards `install` to `pi install`, so `pi install npm:gentle-intercom@0.20.9` is the
+same command from a plain Pi. From the repository instead, pinned to a tag:
 
 ```bash
 gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.9
 ```
 
-`gentle-shell` forwards `install` to `pi install`, so `pi install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.9`
-is the same command from a plain Pi. It adds the package to `settings.json`; the skill arrives as
-`skills/gentle-intercom/SKILL.md`.
+Either way it adds the package to `settings.json`; the skill arrives as `skills/gentle-intercom/SKILL.md`.
 
 **Into a project's own dependencies** — for a tree that vendors it:
 
 ```bash
-npm install github:IAI-00-IAI/gentle-intercom#v0.20.9
+npm install gentle-intercom@0.20.9
 ```
 
+Or from the repository: `npm install github:IAI-00-IAI/gentle-intercom#v0.20.9`.
+
 **Two grammars, and they are not interchangeable:** `git:host/path@ref` for the Pi installer,
-`host/path#ref` for npm. **The npm form given to the installer is a spec error, not a package.**
+`host/path#ref` for plain npm — and, when installing from the registry through Pi, `npm:pkg@version`.
+**The plain npm form (`pkg@version`) given to the Pi installer is a spec error, not a package.**
 
 **Without a reference** — `gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom` — follows
 the default branch's tip. That is fine for following the project and wrong here:
@@ -116,8 +128,9 @@ be at "the latest" and still disagree — and neither can see why the ask fails.
 
 **A version written into a document goes stale by design, and this one did: it said `v0.20.0` while
 `v0.20.3` was out, and copying it installed a build without the return address, without the skill
-that names `@fed:`, and without the asynchronous ask.** **Pin a tag or a commit; a moving branch is
-a package whose version says nothing.**
+that names `@fed:`, and without the asynchronous ask.** The lines above are pinned to `0.20.9`;
+before copying them, read the current one with `npm view gentle-intercom version`. **Pin a tag or a
+version; a moving branch is a package whose version says nothing.**
 
 **Licence: AGPL-3.0.** This is strong copyleft, and some organisations cannot adopt an AGPL
 dependency; if that matters to you, it matters before you install, not after. The package

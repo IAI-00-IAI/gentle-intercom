@@ -17,6 +17,8 @@ sources:
 
 # Usar `gentle-intercom`: ejemplos y prueba del canal
 
+> English: [usage-examples.md](./usage-examples.md)
+
 Tres puertas, un canal: la extensión Pi (herramienta `intercom` y comandos
 `gi-*`), el servidor MCP por stdio para hosts no-Pi (herramientas `intercom_*`)
 y la CLI `gentle-intercom`. Las tres hablan el mismo protocolo de broker, así
