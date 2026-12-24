@@ -11,19 +11,49 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RoomAclEntry, RoomEntry, RoomLevel, RoomPostInput } from "./types.ts";
+import type { RoomAclEntry, RoomEntry, RoomLevel, RoomLink, RoomPostInput } from "./types.ts";
+import type { RoomAclResolved } from "./rooms-acl.ts";
 
 export const ROOM_ENVELOPE_KEY = "gentleIntercomRoom";
 export const ROOM_ENVELOPE_VERSION = 1;
 
+export type RoomEnvelopeOp =
+  | "join"
+  | "post"
+  | "propose"
+  | "decide"
+  | "read"
+  | "list"
+  | "acl"
+  | "grant"
+  | "revoke"
+  | "links"
+  | "link"
+  | "unlink";
+
+export interface RoomEnvelopeFilter {
+  kinds?: string[];
+  topics?: string[];
+}
+
+export interface RoomEnvelopeRoomVisibility {
+  room: string;
+  level: RoomLevel;
+}
+
 export interface RoomEnvelope {
   kind: "request" | "result" | "replicate";
+  /** Empty only for op "list" (no room is addressed; the gateway answers which rooms it serves). */
   room: string;
   requestId?: string;
-  op?: "join" | "post" | "propose" | "decide" | "read";
+  op?: RoomEnvelopeOp;
   entry?: RoomPostInput;
   since?: number;
   limit?: number;
+  participant?: string;
+  level?: string;
+  sourceRoom?: string;
+  filter?: RoomEnvelopeFilter;
   ok?: boolean;
   code?: string;
   reason?: string;
@@ -31,10 +61,27 @@ export interface RoomEnvelope {
   entryResult?: RoomEntry;
   entries?: RoomEntry[];
   nextSeq?: number;
+  rooms?: RoomEnvelopeRoomVisibility[];
+  acl?: RoomAclResolved[];
+  links?: RoomLink[];
+  warning?: string;
 }
 
 const ENVELOPE_KINDS = ["request", "result", "replicate"] as const;
-const ENVELOPE_OPS = ["join", "post", "propose", "decide", "read"] as const;
+const ENVELOPE_OPS: readonly RoomEnvelopeOp[] = [
+  "join",
+  "post",
+  "propose",
+  "decide",
+  "read",
+  "list",
+  "acl",
+  "grant",
+  "revoke",
+  "links",
+  "link",
+  "unlink",
+];
 
 export function buildRoomEnvelope(envelope: RoomEnvelope): string {
   return JSON.stringify({ [ROOM_ENVELOPE_KEY]: ROOM_ENVELOPE_VERSION, ...envelope });
@@ -53,14 +100,17 @@ export function parseRoomEnvelope(text: string): RoomEnvelope | null {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
   const record = parsed as Record<string, unknown>;
   if (record[ROOM_ENVELOPE_KEY] !== ROOM_ENVELOPE_VERSION) return null;
-  if (typeof record.room !== "string" || record.room.length === 0) return null;
   if (typeof record.kind !== "string" || !(ENVELOPE_KINDS as readonly string[]).includes(record.kind)) return null;
   if (record.op !== undefined && (typeof record.op !== "string" || !(ENVELOPE_OPS as readonly string[]).includes(record.op))) return null;
+  const op = typeof record.op === "string" ? record.op as RoomEnvelopeOp : undefined;
+  if (typeof record.room !== "string") return null;
+  // A list request addresses no room; its result (with rooms[]) may carry an empty room too.
+  if (record.room.length === 0 && op !== "list" && !(record.kind === "result" && Array.isArray(record.rooms))) return null;
   const envelope: RoomEnvelope = {
     kind: record.kind as RoomEnvelope["kind"],
     room: record.room,
   };
-  for (const key of ["requestId", "code", "reason"] as const) {
+  for (const key of ["requestId", "code", "reason", "participant", "level", "sourceRoom", "warning"] as const) {
     if (typeof record[key] === "string") envelope[key] = record[key] as string;
   }
   for (const key of ["seq", "nextSeq"] as const) {
@@ -70,10 +120,41 @@ export function parseRoomEnvelope(text: string): RoomEnvelope | null {
     if (typeof record[key] === "number") envelope[key] = record[key] as number;
   }
   if (typeof record.ok === "boolean") envelope.ok = record.ok;
-  if (typeof record.op === "string") envelope.op = record.op as RoomEnvelope["op"];
+  if (op !== undefined) envelope.op = op;
   if (typeof record.entry === "object" && record.entry !== null) envelope.entry = record.entry as RoomPostInput;
   if (typeof record.entryResult === "object" && record.entryResult !== null) envelope.entryResult = record.entryResult as RoomEntry;
   if (Array.isArray(record.entries)) envelope.entries = record.entries as RoomEntry[];
+  if (Array.isArray(record.rooms)) {
+    envelope.rooms = record.rooms.filter(
+      (item): item is RoomEnvelopeRoomVisibility =>
+        typeof item === "object"
+        && item !== null
+        && typeof (item as { room?: unknown }).room === "string"
+        && typeof (item as { level?: unknown }).level === "string"
+        && ROOM_LEVELS_ORDERED.includes((item as { level: RoomLevel }).level),
+    );
+  }
+  if (Array.isArray(record.acl)) {
+    envelope.acl = record.acl.filter(
+      (item): item is RoomAclResolved =>
+        typeof item === "object"
+        && item !== null
+        && typeof (item as { participant?: unknown }).participant === "string"
+        && typeof (item as { level?: unknown }).level === "string"
+        && typeof (item as { resolved?: unknown }).resolved === "object"
+        && (item as { resolved?: unknown }).resolved !== null,
+    );
+  }
+  if (Array.isArray(record.links)) {
+    envelope.links = record.links.filter((item): item is RoomLink => typeof item === "object" && item !== null);
+  }
+  if (typeof record.filter === "object" && record.filter !== null && !Array.isArray(record.filter)) {
+    const raw = record.filter as Record<string, unknown>;
+    const filter: RoomEnvelopeFilter = {};
+    if (Array.isArray(raw.kinds)) filter.kinds = raw.kinds.filter((item): item is string => typeof item === "string");
+    if (Array.isArray(raw.topics)) filter.topics = raw.topics.filter((item): item is string => typeof item === "string");
+    if (filter.kinds !== undefined || filter.topics !== undefined) envelope.filter = filter;
+  }
   return envelope;
 }
 
@@ -148,6 +229,8 @@ export interface OutboxRecord {
   room: string;
   host: string;
   envelope: RoomEnvelope;
+  /** The federated origin that sent it, so flush can keep the same identity. */
+  origin?: string;
 }
 
 function outboxPath(intercomDir: string, room: string): string {

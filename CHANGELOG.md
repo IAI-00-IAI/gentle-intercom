@@ -4,6 +4,13 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-24
+
+### Highlights
+- Federated rooms from the CLI and the Pi `intercom` tool: `room … --host <gateway>@fed:<fp8> --as <origin> --wait-ms <n>` with an additive envelope inside v1 (list, read, post/propose/decide, acl/grant/revoke, links/link/unlink); gateway answers carry `resolved`/`warning`, offline queues in an outbox and `room flush --host` resends.
+- `gentle-intercom ensure-broker` (and `--ensure-broker` on list, send, ask, inbox, tail, reply, room) starts the local broker without a Pi session; `GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS` (default 300000) extends its idle lifetime.
+- Documentation: complete Spanish README and `docs/negotiation-and-wake_es-ES.md`; prose references renamed from pi-intercom to gentle-intercom, keeping the licence/ancestry notice and the wire protocol literal.
+
 ## [0.21.0] - 2026-12-23
 
 ### Highlights

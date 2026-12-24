@@ -393,6 +393,17 @@ federated ACL participants (`replicate`). Members keep a local mirror
 gateway is unreachable for an existing room: the tool returns `queued: true`, notifies the
 operator and offers `outbox`/`flush`; a new room needs a live gateway (`room_host_offline`).
 
+**Federated room ops (CLI/gateway).** The envelope is additive inside version 1: `op` may
+also be `list`, `acl`, `grant`, `revoke`, `links`, `link` or `unlink`; requests carry
+optional `participant`, `level`, `sourceRoom` and `filter`; results carry `rooms`
+(`[{room, level}]`), `acl` (resolved entries as in local `room acl`), `links` and
+`warning`. A `list` request addresses no room (empty `room`). The remote identity still
+comes only from the signed prefix. The gateway session must be an ACL admin of the room;
+`list` returns the rooms the gateway administers where the remote identity has `read` or
+above; read/write keep their levels; `acl`, `grant`, `revoke`, `links`, `link` and `unlink`
+require the remote identity to be `admin` too (`E_ROOM_FORBIDDEN` otherwise). Old gateways
+ignore unknown ops, so the CLI reports `E_ROOM_TIMEOUT` when no result arrives.
+
 
 **Fan-out and notices.** Besides the joined members (who receive `room_entry` if they
 advertised `rooms-v1`), the broker adds recipients derived from the log:

@@ -143,3 +143,50 @@ La CLI no arranca el broker salvo que se lo pidan. Para uso bajo demanda:
 - `GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS` (entero ms >= 1000, por defecto 5000) fija el
   apagado por inactividad del broker arrancado con ese entorno. Un broker ya vivo conserva
   su propio retardo.
+
+## Salas federadas desde la CLI
+
+Las ops `room` aceptan `--host <gatewaySessionId>@fed:<fp8>`, una sesión origen
+`--as <origin>` (por defecto `companion`, o `GENTLE_INTERCOM_FEDERATED_ORIGIN`; 1–64 de
+`[A-Za-z0-9_-]`) y `--wait-ms <n>` (por defecto 5000, máx 60000). El origen debe ser la
+sesión federada virtual del daemon companion (`intercomFederatedSession`): la CLI envía por
+el transporte federado del daemon con `fromSession=<origin>` y espera el resultado en la
+inbox del daemon (`POST /api/federation/inbox` con `{session, waitMs}`, long-poll con tope
+30000, drenando `{messages:[{text, sobre JSON crudo, fromSession?, peer, label?}]}`). Sólo se
+aceptan resultados con `peer` del gateway y `fromSession` de su sesión; los sobres
+`replicate` que llegan mientras se espera actualizan `rooms-remote.json`.
+
+Con `--host`, cada forma JSON conserva los campos locales y añade `host` y `federated: true`:
+
+- `room list --host` → `{ok:true, host, federated:true, rooms:[{room, host, level, federated:true}]}`
+  (salas que administra el gateway donde el origen tiene `read` o superior).
+- `room join|read|post|propose|decide`: formas locales (`{ok:true, room, entries, nextSeq}` /
+  `{ok:true, room, seq, entry, entryId}`); `entry.from` es `<origin>@fed:<fp8>`. `leave
+  --host` es un no-op local `{ok:true, room, host, federated:true}` (sin membresía remota
+  persistente).
+- `room acl|grant|revoke --host`: `{ok:true, room, host, federated:true,
+  acl:[{participant, level, resolved:{status, name?, sessionId?}}], warning?}` (resuelto
+  contra el roster del host; `warning` sólo en `grant` de participante desconocido).
+- `room links|link|unlink --host`: `{ok:true, room, host, federated:true, links:[...]}`.
+
+ACL y enlaces exigen que la identidad remota sea `admin` en la ACL de la sala (y la sesión
+gateway admin en el host). Los fallos salen con código 1 y `{ok:false, code, error, ...extra}`:
+
+- gateway inalcanzable o entrega rechazada: las escrituras (`post/propose/decide`) encolan
+  en `rooms-outbox` (registro con `host`, `origin`, sobre) y devuelven
+  `{code:"room_host_offline", queued:true, room, host, requestId, error}`; las lecturas de
+  una sala con mirror que case devuelven `{ok:true, cached:true, room, host, entries,
+  nextSeq}` (salida 0) o `{code:"room_host_offline", room, host, error}` sin mirror; el resto
+  devuelve `room_host_offline` sin cola.
+- resultado `ok:false` del gateway: `code` del gateway (`E_ROOM_FORBIDDEN`, `E_ROOM_INVALID`,
+  `E_ROOM_REFUSED`, `E_ROOM_LAST_ADMIN`, …), `error` = motivo.
+- sin resultado dentro de `--wait-ms`: `{code:"E_ROOM_TIMEOUT", delivered:true,
+  confirmed:false, room?, host, requestId, error}` (no encola); los gateways viejos que
+  ignoran las ops nuevas caen aquí.
+- fallo de inbox/transporte de companion: `{code:"E_CONNECTION", ...}`.
+
+`room outbox --json` sigue siendo `{ok:true, outbox:[...]}`. `room flush` (con `--wait-ms`
+opcional) envía cada sobre encolado con su `origin` registrado (o `--as`/default) y espera el
+resultado del gateway: `ok:true` confirmado → se quita, `sent`; rechazo definitivo
+`ok:false` → se quita, `refused`; fallo de entrega/timeout → queda en la cola. JSON:
+`{ok:true, sent, kept, refused}`; salida 0 si `kept==0`, 1 si no (JSON igualmente válido).

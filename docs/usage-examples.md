@@ -212,3 +212,18 @@ To keep the broker alive between on-demand requests, set
 `GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS` (integer milliseconds >= 1000, default `5000`)
 in the environment of the call that starts it; the spawned broker inherits it. A broker
 already running keeps its own value (e.g. the 5 s default started by a Pi extension).
+
+### Federated rooms from a daemon (no Pi session on this machine)
+
+```bash
+# The host room grants the remote origin, and a Pi gateway session must be room admin there:
+#   room grant <room> --participant companion@fed:<fp8-of-this-machine> --level comment
+gentle-intercom room list --host gw-session@fed:<fp8-of-host> --as companion --json
+gentle-intercom room read design --host gw-session@fed:<fp8-of-host> --as companion --json
+gentle-intercom room post design --host gw-session@fed:<fp8-of-host> --as companion --text "hola" --json
+gentle-intercom room acl design --host gw-session@fed:<fp8-of-host> --as companion --json
+```
+This path uses the companion daemon as federated transport and inbox (`POST
+/api/federation/inbox`); the daemon needs a configured virtual session
+(`intercomFederatedSession`, default `companion`) and the gateway listed in
+`intercomGateways`. Offline writes queue in the outbox (`room outbox --json`, `room flush`).

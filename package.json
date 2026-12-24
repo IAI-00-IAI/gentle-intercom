@@ -1,6 +1,6 @@
 {
   "name": "gentle-intercom",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "description": "Federated agent-to-agent channel for Pi sessions: send, ask and reply across machines, with the broker, the CLI and the roster.",
   "keywords": [
     "pi-extension",
@@ -40,7 +40,7 @@
     "README_es-ES.md"
   ],
   "scripts": {
-    "test": "tsx --test src/env-compat.test.ts src/handover.test.ts src/herdr-location.test.ts src/cross-machine-envelope.test.ts src/cross-machine-discovery.test.ts src/cross-machine-transport.test.ts src/cross-machine-integration.test.ts src/cli.test.ts src/ensure-broker.test.ts src/mcp.test.ts src/rooms.test.ts src/rooms-acl.test.ts src/rooms-federation.test.ts src/broker/cross-machine-provenance.test.ts src/broker/client.test.ts src/broker/client-liveness.test.ts src/broker/extension.test.ts src/broker/framing.test.ts src/broker/paths.test.ts src/broker/runtime-claim.test.ts src/broker/spawn.test.ts src/config.test.ts src/tool-exposure.test.ts src/cwd.test.ts src/format-context.test.ts src/project-agent.test.ts src/reply-tracker.test.ts src/intercom.integration.test.ts src/human-priority.pi.test.ts src/ui/inline-message.test.ts src/ui/rooms-overlay.test.ts src/ui/overlay-width.test.ts src/ui/handover-picker.test.ts"
+    "test": "tsx --test src/env-compat.test.ts src/handover.test.ts src/herdr-location.test.ts src/cross-machine-envelope.test.ts src/cross-machine-discovery.test.ts src/cross-machine-transport.test.ts src/cross-machine-integration.test.ts src/cli.test.ts src/ensure-broker.test.ts src/mcp.test.ts src/rooms.test.ts src/rooms-acl.test.ts src/rooms-federation.test.ts src/rooms-federation-gateway.test.ts src/rooms-federated-cli.test.ts src/broker/cross-machine-provenance.test.ts src/broker/client.test.ts src/broker/client-liveness.test.ts src/broker/extension.test.ts src/broker/framing.test.ts src/broker/paths.test.ts src/broker/runtime-claim.test.ts src/broker/spawn.test.ts src/config.test.ts src/tool-exposure.test.ts src/cwd.test.ts src/format-context.test.ts src/project-agent.test.ts src/reply-tracker.test.ts src/intercom.integration.test.ts src/human-priority.pi.test.ts src/ui/inline-message.test.ts src/ui/rooms-overlay.test.ts src/ui/overlay-width.test.ts src/ui/handover-picker.test.ts"
   },
   "pi": {
     "extensions": [

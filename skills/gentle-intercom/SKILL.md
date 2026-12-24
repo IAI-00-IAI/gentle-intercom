@@ -142,12 +142,24 @@ Ops: `list`, `join`, `leave`, `post`, `propose`, `decide`, `read`, `grant`, `rev
   entries keep the same entry id (dedupe), carry `origin` (`room`, `id`, `chain`) and stop
   after 4 hops. `links` lists them and `unlink` removes one. Every link op needs admin,
   including listing; otherwise `E_ROOM_FORBIDDEN`.
-- **Federated rooms are not available through the CLI.** A room lives in the broker of its
-  hosting machine; remote members reach it through a **gateway** session
-  (`host: "<gatewaySessionId>@fed:<fingerprint>"` on the `room` action, ops `join`, `post`,
-  `propose`, `decide`, `read`). With the gateway unreachable a new room cannot be created
-  (`room_host_offline`), a post to an existing room is queued locally (`queued: true`) and the
-  operator is notified; `outbox` / `flush` review or retry the queue, with no silent retries.
+- **Federated rooms go through a gateway, from the CLI and the Pi tool alike.** A room lives
+  in the broker of its hosting machine; remote members reach it through a **gateway** session
+  (`<gatewaySessionId>@fed:<fp8>`) that must be a live Pi gateway session and an **admin** of
+  the room on the host. Both the Pi `intercom` tool (`host` on the `room` action) and the CLI
+  (`--host <gatewaySessionId>@fed:<fp8>`, `--as <origin>` for the remote identity — default
+  `companion`, or `GENTLE_INTERCOM_FEDERATED_ORIGIN` — and `--wait-ms <n>`, default 5000, max
+  60000) take the gateway address on every op: `list`, `join`, `leave`, `read`, `post`,
+  `propose`, `decide`, `acl`, `grant`, `revoke`, `links`, `link`, `unlink` — additive inside
+  protocol v1. `list` returns the rooms the gateway administers where the remote identity has
+  `read` or above; ACL and link ops require that remote identity to be `admin` too
+  (`E_ROOM_FORBIDDEN` otherwise), and `leave --host` is a local no-op. Reads of a room with a
+  cached mirror answer `cached: true` offline; a write to an existing room when the gateway is
+  unreachable (or a new room needs a live gateway) fails or queues: writes queue locally
+  (`{code: "room_host_offline", queued: true}`), the operator is notified, and `outbox` /
+  `flush` review or send the queue (`{sent, kept, refused}`), with no silent retries. No
+  result from the gateway within `--wait-ms` answers `E_ROOM_TIMEOUT` (not queued). The
+  Companion daemon needs no Pi on its machine: it uses its federated virtual session
+  (`intercomFederatedSession`) and the federation inbox on its side.
 - **Overlay `/gi-rooms`** (TUI): pick a room, read its log and type in the input line — plain
   text posts, `p: topic | text` proposes, `d: topic | text` adopts a decision, `g: participant
   level` / `x: participant` grant or revoke (admin), `acl` shows or hides the ACL panel,

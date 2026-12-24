@@ -23,7 +23,8 @@ import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { getIntercomDirPath } from "./broker/paths.ts";
 import { IntercomClient, type RoomReply } from "./broker/client.ts";
-import { buildRoomEnvelope, listOutbox, removeOutbox } from "./rooms-federation.ts";
+import { appendOutbox, buildRoomEnvelope, listOutbox, loadRemoteRooms, recordRemoteEntry, removeOutbox, saveRemoteRooms, type RoomEnvelope } from "./rooms-federation.ts";
+import { FEDERATED_WAIT_MS_DEFAULT, FEDERATED_WAIT_MS_MAX, isSafeFederatedSessionId, resolveFederatedOrigin, runFederatedRoomCommand, waitForFederatedResult, type FederatedInboxMessage } from "./rooms-federated-cli.ts";
 import { resolveRoomAcl, roomAclAnnotation, roomAclGrantWarning, type RoomAclResolved } from "./rooms-acl.ts";
 import { loadConfig } from "./config.ts";
 import { spawnBrokerIfNeeded } from "./broker/spawn.ts";
@@ -117,6 +118,12 @@ export interface CliOptions {
   noWake: boolean;
   /** Start the broker (if absent) before connecting, for commands that talk to it. */
   ensureBroker: boolean;
+  /** Room op federated gateway address `<gatewaySessionId>@fed:<fp8>`. */
+  host: string | null;
+  /** Federated origin session id for `--host` room ops and flush. */
+  as: string | null;
+  /** True when --wait-ms was passed explicitly. */
+  waitMsExplicit: boolean;
   /** `inbox`: how long to stay connected waiting for the broker's mailbox flush. */
   waitMs: number;
   /** `tail`: stop after this many seconds; null runs until a stop signal. */
@@ -138,6 +145,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     json: false,
     noWake: false,
     ensureBroker: false,
+    host: null,
+    as: null,
+    waitMsExplicit: false,
     waitMs: 500,
     seconds: null,
     id: null,
@@ -253,6 +263,11 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         throw new CliUsageError(`invalid --wait-ms value: ${value}`);
       }
       opts.waitMs = parsed;
+      opts.waitMsExplicit = true;
+    } else if (arg === "--host") {
+      opts.host = value;
+    } else if (arg === "--as") {
+      opts.as = value;
     } else if (arg === "--seconds") {
       const parsed = Number(value);
       if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(parsed)) {
@@ -343,10 +358,45 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       if (roomOp === "revoke" && !opts.participant) throw new CliUsageError(`room revoke needs --participant\n${CLI_USAGE}`);
       if ((roomOp === "link" || roomOp === "unlink") && !opts.sourceRoom) throw new CliUsageError(`room ${roomOp} needs --source-room\n${CLI_USAGE}`);
       if (roomOp === "link" && !opts.level) throw new CliUsageError(`room link needs --level\n${CLI_USAGE}`);
+      const federatedOps = ["list", "join", "leave", "read", "post", "propose", "decide", "acl", "grant", "revoke", "links", "link", "unlink"];
+      if (opts.host !== null) {
+        if (!federatedOps.includes(roomOp ?? "")) {
+          throw new CliUsageError(`--host is not valid for room ${roomOp}; valid: ${federatedOps.join(", ")}\n${CLI_USAGE}`);
+        }
+        let parsedHost: ReturnType<typeof parseFederatedTarget> = null;
+        try {
+          parsedHost = parseFederatedTarget(opts.host);
+        } catch (error) {
+          throw new CliUsageError(error instanceof Error ? error.message : String(error));
+        }
+        if (!parsedHost || !isSafeFederatedSessionId(parsedHost.sessionId)) {
+          throw new CliUsageError(`invalid --host value: ${opts.host}; expected <gatewaySessionId>@fed:<fingerprint>\n${CLI_USAGE}`);
+        }
+      }
+      if (opts.as !== null) {
+        if (opts.host === null && roomOp !== "flush") {
+          throw new CliUsageError(`--as is only valid with --host or room flush\n${CLI_USAGE}`);
+        }
+        if (!isSafeFederatedSessionId(opts.as)) {
+          throw new CliUsageError(`invalid --as value: ${opts.as}; 1-64 of letters, digits, - or _\n${CLI_USAGE}`);
+        }
+      }
+      if (opts.waitMsExplicit) {
+        if (opts.host === null && roomOp !== "flush") {
+          throw new CliUsageError(`--wait-ms is only valid with --host or room flush\n${CLI_USAGE}`);
+        }
+        if (opts.waitMs < 1 || opts.waitMs > FEDERATED_WAIT_MS_MAX) {
+          throw new CliUsageError(`--wait-ms for room must be between 1 and ${FEDERATED_WAIT_MS_MAX}\n${CLI_USAGE}`);
+        }
+      }
     } else if (!operatorCommand && opts.command !== "list") {
       if (!opts.to) throw new CliUsageError(`--to is required for ${opts.command}\n${CLI_USAGE}`);
       if (!opts.text) throw new CliUsageError(`--text is required for ${opts.command}\n${CLI_USAGE}`);
     }
+  }
+
+  if (opts.command !== "room" && (opts.host !== null || opts.as !== null)) {
+    throw new CliUsageError(`--host and --as are only valid for room operations\n${CLI_USAGE}`);
   }
 
   return opts;
@@ -389,7 +439,9 @@ export interface CliDeps {
    * peer, exactly as `crossMachineSend` is: the CLI owns the wording, the transport owns
    * the protocol, and a test that needs a live peer tests nothing reliably.
    */
-  federatedSend?: (target: FederatedTarget, text: string) => Promise<FederatedSendResult>;
+  federatedSend?: (target: FederatedTarget, text: string, options?: { replyTo?: string; fromSession?: string }) => Promise<FederatedSendResult>;
+  /** Reads the companion daemon inbox for a federated origin session (long-poll). */
+  federatedInbox?: (session: string, waitMs: number) => Promise<FederatedInboxMessage[]>;
   /**
    * The peer rows of the local daemon. Injected for the same reason as the two above: a
    * test needs to see the three states without a peer, and a roster that can only be
@@ -646,6 +698,53 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
       const roomOp = opts.roomOp as string;
       const roomName = opts.room as string | null;
       const unsupported: RoomReply = { kind: "error", code: "E_ROOM_UNSUPPORTED", reason: "this client does not support rooms" };
+      if (opts.host !== null) {
+        if (!deps.federatedSend || !deps.federatedInbox) {
+          return reportFailure(
+            "federated room operations need the companion daemon federation transport (not available in this client)",
+            1,
+            undefined,
+            "E_CONNECTION",
+          );
+        }
+        const waitMs = opts.waitMsExplicit ? opts.waitMs : FEDERATED_WAIT_MS_DEFAULT;
+        const origin = resolveFederatedOrigin(opts.as);
+        const operatorName = (process.env[OPERATOR_NAME_ENV] ?? "").trim() || "human";
+        return await runFederatedRoomCommand(
+          {
+            op: roomOp,
+            room: roomName,
+            host: opts.host,
+            origin,
+            waitMs,
+            json: opts.json,
+            text: opts.text,
+            topic: opts.topic,
+            replyToEntry: opts.replyToEntry,
+            supersedesEntry: opts.supersedesEntry,
+            basis: opts.basis,
+            since: opts.since,
+            roomLimit: opts.roomLimit,
+            participant: opts.participant,
+            level: opts.level,
+            sourceRoom: opts.sourceRoom,
+            viaDevice: opts.viaDevice,
+            viaLabel: opts.viaLabel,
+            linkKinds: opts.linkKinds,
+            linkTopics: opts.linkTopics,
+            noWake: opts.noWake,
+          },
+          {
+            federatedSend: deps.federatedSend,
+            federatedInbox: deps.federatedInbox,
+            intercomDir: getIntercomDirPath(),
+            notifyOperator: async (text: string) => {
+              await deps.client.send(operatorName, { text, noWake: true }).catch(() => undefined);
+            },
+          },
+          { out, err },
+        );
+      }
       if (roomOp === "outbox" || roomOp === "flush") {
         const intercomDir = getIntercomDirPath();
         const records = listOutbox(intercomDir, roomName || undefined);
@@ -657,8 +756,11 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
           }
           return 0;
         }
+        const waitMs = opts.waitMsExplicit ? opts.waitMs : FEDERATED_WAIT_MS_DEFAULT;
+        const fallbackOrigin = resolveFederatedOrigin(opts.as);
         let sent = 0;
         let kept = 0;
+        let refused = 0;
         for (const record of records) {
           let target: ReturnType<typeof parseFederatedTarget> = null;
           try {
@@ -670,11 +772,31 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
             kept += 1;
             continue;
           }
+          const origin = record.origin ?? fallbackOrigin;
           try {
-            const result = await deps.federatedSend(target, buildRoomEnvelope(record.envelope));
-            if (result.delivered) {
+            const delivered = await deps.federatedSend(target, buildRoomEnvelope(record.envelope), { fromSession: origin });
+            if (!delivered.delivered) {
+              kept += 1;
+              continue;
+            }
+            if (!deps.federatedInbox || !record.envelope.requestId) {
+              // No inbox transport (legacy injectable): delivery alone confirmed the flush.
               removeOutbox(intercomDir, record.envelope.requestId ?? "");
               sent += 1;
+              continue;
+            }
+            const outcome = await waitForFederatedResult({
+              deps: { federatedInbox: deps.federatedInbox, intercomDir },
+              origin,
+              host: target,
+              hostAddr: record.host,
+              requestId: record.envelope.requestId,
+              waitMs,
+            });
+            if (outcome.status === "result") {
+              removeOutbox(intercomDir, record.envelope.requestId);
+              if (outcome.envelope.ok === true) sent += 1;
+              else refused += 1;
             } else {
               kept += 1;
             }
@@ -683,9 +805,9 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
           }
         }
         if (opts.json) {
-          out.write(`${JSON.stringify({ ok: true, sent, kept })}\n`);
+          out.write(`${JSON.stringify({ ok: true, sent, kept, refused })}\n`);
         } else {
-          out.write(`flushed: sent=${sent} kept=${kept}\n`);
+          out.write(`flushed: sent=${sent} kept=${kept} refused=${refused}\n`);
         }
         return kept > 0 ? 1 : 0;
       }
@@ -1000,7 +1122,19 @@ export async function runMain(argv: readonly string[] = process.argv.slice(2)): 
     // The local daemon signs, because the Ed25519 key must not leave it: intercom asks
     // itself and the daemon asks the peer. Same deps as the extension builds, so the CLI
     // and the tool cannot disagree about how a federated send is addressed.
-    federatedSend: (target, text) => sendFederated(target, text, createCompanionDeps(companionAdminUrl())),
+    federatedSend: (target, text, options) => sendFederated(target, text, createCompanionDeps(companionAdminUrl()), options ?? {}),
+    federatedInbox: async (session, waitMs) => {
+      const response = await fetch(`${companionAdminUrl()}/api/federation/inbox`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ session, waitMs }),
+      });
+      if (!response.ok) {
+        throw new Error(`companion federated inbox answered ${response.status}`);
+      }
+      const body = (await response.json()) as { messages?: FederatedInboxMessage[] };
+      return body.messages ?? [];
+    },
     listFederatedPeers: () => createCompanionDeps(companionAdminUrl()).listPeers(),
   });
 }

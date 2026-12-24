@@ -48,7 +48,8 @@ import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { companionAdminUrl, createCompanionDeps, federatedSendOptions, parseFederatedTarget, sendFederated } from "./federated-transport.ts";
 import { claimsFederated, classifyFederatedArrival, parseFederatedPrefix, type FederatedInbound } from "./federated-inbound.ts";
-import { appendOutbox, buildRoomEnvelope, federatedParticipantIdentity, listOutbox, loadRemoteRooms, parseRoomEnvelope, recordRemoteEntry, removeOutbox, roomLevelAtLeast, roomLevelFromAcl, saveRemoteRooms, type RoomEnvelope } from "./rooms-federation.ts";
+import { appendOutbox, buildRoomEnvelope, listOutbox, loadRemoteRooms, parseRoomEnvelope, recordRemoteEntry, removeOutbox, saveRemoteRooms, type RoomEnvelope } from "./rooms-federation.ts";
+import { handleFederatedRoomRequest } from "./rooms-federation-gateway.ts";
 import { FederatedAsks } from "./federated-asks.ts";
 import { buildFederatedPending } from "./federated-pending.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
@@ -2068,72 +2069,13 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       if (!fromSelf) deliverRoomEntry(envelope.room, envelope.entryResult);
       return;
     }
-    // Gateway: a request from a remote member. The remote identity comes from the
-    // daemon-written prefix, never from a field the sender could choose.
-    const identity = federatedParticipantIdentity(parsed.origin.replySessionId, parsed.origin.fingerprintPrefix);
-    if (!identity || !hostAddress) return;
+    if (!hostAddress) return;
     const target = parseFederatedTarget(hostAddress);
     if (!target) return;
     const reply = async (payload: RoomEnvelope): Promise<void> => {
       await sendFederated(target, buildRoomEnvelope(payload), createCompanionDeps(companionAdminUrl()), federatedSendOptions(undefined, activeClient.sessionId)).catch(() => undefined);
     };
-    const requestId = envelope.requestId;
-    const fail = (code: string, reason: string) => reply({ kind: "result", room: envelope.room, requestId, ok: false, code, reason });
-    try {
-      // Joining here makes this gateway session a member: the broker fans every entry out to it.
-      const joinReply = await activeClient.roomJoin(envelope.room);
-      if (joinReply.kind === "ack" && !joinReply.ok) {
-        await fail(joinReply.code ?? "E_ROOM_FORBIDDEN", joinReply.reason ?? "room is not accessible to the gateway");
-        return;
-      }
-      const aclReply = await activeClient.roomAcl(envelope.room, "list");
-      if (aclReply.kind !== "acl") {
-        await fail("E_ROOM_FORBIDDEN", "the gateway session is not an admin of this room");
-        return;
-      }
-      const level = roomLevelFromAcl(aclReply.acl, identity);
-      const op = envelope.op ?? "join";
-      if (op === "join") {
-        if (!roomLevelAtLeast(level, "read")) {
-          await fail("E_ROOM_FORBIDDEN", `Room "${envelope.room}" is not granted to ${identity}`);
-          return;
-        }
-        const read = await activeClient.roomRead(envelope.room, { limit: 1 });
-        await reply({ kind: "result", room: envelope.room, requestId, ok: true, seq: read.kind === "entries" ? read.nextSeq : 0 });
-        return;
-      }
-      if (op === "read") {
-        if (!roomLevelAtLeast(level, "read")) {
-          await fail("E_ROOM_FORBIDDEN", `Room "${envelope.room}" is not granted to ${identity}`);
-          return;
-        }
-        const read = await activeClient.roomRead(envelope.room, {
-          ...(envelope.since !== undefined ? { since: envelope.since } : {}),
-          ...(envelope.limit !== undefined ? { limit: envelope.limit } : {}),
-        });
-        if (read.kind === "entries") await reply({ kind: "result", room: envelope.room, requestId, ok: true, entries: read.entries, nextSeq: read.nextSeq });
-        else if (read.kind === "error") await fail(read.code, read.reason);
-        else await fail("E_ROOM_INTERNAL", "unexpected read reply");
-        return;
-      }
-      const kind = op === "post" ? "message" : op;
-      const required = kind === "message" ? "comment" : kind === "proposal" ? "propose" : "decide";
-      if (!roomLevelAtLeast(level, required)) {
-        await fail("E_ROOM_FORBIDDEN", `Room "${envelope.room}" needs level "${required}" for ${kind}; ${identity} has ${level ?? "none"}`);
-        return;
-      }
-      if (!envelope.entry) {
-        await fail("E_ROOM_INVALID", "missing entry");
-        return;
-      }
-      const post = await activeClient.roomPost(envelope.room, { ...envelope.entry, kind, onBehalfOf: identity });
-      if (post.kind === "ack" && post.ok) await reply({ kind: "result", room: envelope.room, requestId, ok: true, seq: post.seq, entryResult: post.entry });
-      else if (post.kind === "ack") await fail(post.code ?? "E_ROOM_REFUSED", post.reason ?? "refused");
-      else if (post.kind === "error") await fail(post.code, post.reason);
-      else await fail("E_ROOM_INTERNAL", "unexpected post reply");
-    } catch (error) {
-      await fail("E_ROOM_INTERNAL", getErrorMessage(error));
-    }
+    await handleFederatedRoomRequest(activeClient, envelope, parsed, reply);
   }
 
   function markLocalExtensionsDisconnected(): void {
@@ -3484,7 +3426,7 @@ Usage:
         description: "For room 'grant' or 'link': one of read, comment, propose, decide, admin (each includes the lower ones).",
       })),
       host: Type.Optional(Type.String({
-        description: "For a federated room: the gateway session address <gatewaySessionId>@fed:<fingerprint>. Federated ops: join, post, propose, decide, read.",
+        description: "For a federated room: the gateway session address <gatewaySessionId>@fed:<fingerprint>. Federated ops: list, join, read, post, propose, decide, acl, grant, revoke, links, link, unlink.",
       })),
       sourceRoom: Type.Optional(Type.String({
         description: "For room link/unlink: the source room whose entries are forwarded into 'room'.",
@@ -4068,16 +4010,33 @@ Usage:
               }
               return { content: [{ type: "text", text: `Flushed the room outbox: ${sent} sent, ${kept} still queued.` }], details: { sent, kept } };
             }
-            if (!roomName) return failText("The 'room' action needs a room name");
-            if (hostAddr && (opName === "join" || opName === "post" || opName === "propose" || opName === "decide" || opName === "read")) {
+            const toolFederatedOps = ["join", "post", "propose", "decide", "read", "list", "acl", "grant", "revoke", "links", "link", "unlink"];
+            if (!roomName && !(hostAddr && opName === "list")) return failText("The 'room' action needs a room name");
+            if (hostAddr && toolFederatedOps.includes(opName)) {
+              if ((opName === "grant" && (typeof participant !== "string" || participant.trim().length === 0 || typeof level !== "string" || level.trim().length === 0))
+                || (opName === "revoke" && (typeof participant !== "string" || participant.trim().length === 0))) {
+                return failText(`Room ${opName} needs a participant${opName === "grant" ? " and level" : ""}`);
+              }
+              if ((opName === "link" || opName === "unlink") && (typeof sourceRoom !== "string" || sourceRoom.trim().length === 0)) {
+                return failText(`Room ${opName} needs a source room`);
+              }
+              if (opName === "link" && (typeof level !== "string" || level.trim().length === 0)) return failText("Room link needs a level");
               const requestId = randomUUID();
               const kind = opName === "post" ? "message" : opName === "propose" ? "proposal" : opName === "decide" ? "decision" : undefined;
               if (kind && (typeof message !== "string" || message.trim().length === 0)) return failText(`Room ${opName} needs a message`);
+              const federatedFilter: { kinds?: string[]; topics?: string[] } = {};
+              if (opName === "link" && Array.isArray(kinds) && kinds.length > 0) federatedFilter.kinds = kinds as string[];
+              if (opName === "link" && Array.isArray(topics) && topics.length > 0) federatedFilter.topics = topics as string[];
               const envelope: RoomEnvelope = {
                 kind: "request",
-                room: roomName,
+                room: opName === "list" ? "" : roomName,
                 requestId,
                 op: opName as RoomEnvelope["op"],
+                ...((opName === "grant" || opName === "revoke") && typeof participant === "string" ? { participant: participant.trim() } : {}),
+                ...(opName === "grant" && typeof level === "string" ? { level: level.trim().toLowerCase() } : {}),
+                ...((opName === "link" || opName === "unlink") && typeof sourceRoom === "string" ? { sourceRoom: sourceRoom.trim() } : {}),
+                ...(opName === "link" && typeof level === "string" ? { level: level.trim().toLowerCase() } : {}),
+                ...((opName === "link") && (federatedFilter.kinds || federatedFilter.topics) ? { filter: federatedFilter } : {}),
                 ...(kind
                   ? { entry: {
                       entryId: randomUUID(),
@@ -4087,6 +4046,9 @@ Usage:
                       ...(kind === "decision" && typeof replyTo === "string" ? { replyTo } : {}),
                       ...(kind === "decision" && Array.isArray(basis) ? { basis } : {}),
                       ...(noWake === true ? { noWake: true } : {}),
+                      ...(typeof viaDevice === "string" || typeof viaLabel === "string"
+                        ? { via: { ...(typeof viaDevice === "string" ? { device: viaDevice } : {}), ...(typeof viaLabel === "string" ? { label: viaLabel } : {}) } }
+                        : {}),
                     } }
                   : {}),
                 ...(opName === "read" && typeof since === "number" ? { since } : {}),
@@ -4095,26 +4057,41 @@ Usage:
               const waiting = waitForRoomResult(requestId);
               const sent = await sendRoomFederated(hostAddr, envelope, connectedClient);
               if (!sent.delivered) {
-                const mirror = loadRemoteRooms(getIntercomDirPath())[roomName];
-                if (opName === "read" && mirror) {
+                const mirror = roomName ? loadRemoteRooms(getIntercomDirPath())[roomName] : undefined;
+                if (opName === "read" && roomName && mirror) {
                   const entries = mirror.entries.filter((entry) => entry.seq > (typeof since === "number" ? since : 0)).slice(0, typeof limit === "number" ? limit : 50);
                   const lines = entries.map((entry) => `- #${entry.seq} [${entry.kind}] ${entry.from.name || entry.from.id}: ${entry.text}`);
                   return { content: [{ type: "text", text: `The room host is offline (${sent.refusal}). Cached mirror of #${roomName} (last seq ${mirror.entries.at(-1)?.seq ?? 0}):${lines.length ? `\n${lines.join("\n")}` : " empty."}` }], details: { room: roomName, entries, cached: true } };
                 }
-                if (opName !== "join" && opName !== "read" && mirror) {
+                if (opName !== "join" && opName !== "read" && opName !== "list" && mirror && roomName) {
                   appendOutbox(getIntercomDirPath(), { room: roomName, host: hostAddr, envelope });
                   const operatorName = (process.env.GENTLE_INTERCOM_OPERATOR_NAME ?? "").trim() || "human";
                   connectedClient.send(operatorName, { text: `Room #${roomName}: the host ${hostAddr} is offline (${sent.refusal}). An entry (request ${requestId}) is queued locally; decide how to proceed (room flush ${roomName} to retry, room outbox to review).`, noWake: true }).catch(() => undefined);
                   return { content: [{ type: "text", text: `The room host is offline (${sent.refusal}). Your entry is queued locally (request ${requestId}) for #${roomName}. How to proceed: wait and retry with room op "flush" (room ${roomName}), review with op "outbox", or resend by another channel. The operator (human) has been notified.` }], details: { queued: true, reason: "room_host_offline", room: roomName, requestId } };
                 }
-                return failText(`Room ${opName} needs a live gateway: host ${hostAddr} is unreachable (${sent.refusal}).${opName === "join" ? " A new federated room cannot be created without a live gateway." : ""}`, { code: "room_host_offline", room: roomName, host: hostAddr });
+                return failText(`Room ${opName} needs a live gateway: host ${hostAddr} is unreachable (${sent.refusal}).${opName === "join" ? " A new federated room cannot be created without a live gateway." : ""}`, { code: "room_host_offline", ...(roomName ? { room: roomName } : {}), host: hostAddr });
               }
               const result = await waiting;
               if (!result) {
-                return { content: [{ type: "text", text: `Sent to host ${hostAddr}, but no confirmation arrived within 5s (request ${requestId}). The gateway may still apply it; check the room log or retry.` }], details: { delivered: true, confirmed: false, room: roomName, requestId } };
+                return { content: [{ type: "text", text: `Sent to host ${hostAddr}, but no confirmation arrived within 5s (request ${requestId}). The gateway may still apply it; check the room log or retry.` }], details: { delivered: true, confirmed: false, ...(roomName ? { room: roomName } : {}), requestId } };
               }
-              if (result.ok === false) return failText(`Room ${opName} refused by host: ${result.reason ?? "no reason"}${result.code ? ` (${result.code})` : ""}`, { room: roomName, code: result.code });
-              {
+              if (result.ok === false) return failText(`Room ${opName} refused by host: ${result.reason ?? "no reason"}${result.code ? ` (${result.code})` : ""}`, { ...(roomName ? { room: roomName } : {}), code: result.code });
+              if (opName === "list") {
+                const rooms = result.rooms ?? [];
+                const lines = rooms.map((item) => `- #${item.room} (${item.level})`);
+                return { content: [{ type: "text", text: lines.length ? `**Federated rooms at ${hostAddr}:**\n${lines.join("\n")}` : `No federated rooms at ${hostAddr} are granted to this member.` }], details: { host: hostAddr, federated: true, rooms } };
+              }
+              if (opName === "acl" || opName === "grant" || opName === "revoke") {
+                const acl = result.acl ?? [];
+                const lines = acl.map((item) => `- ${item.participant}: ${item.level}`);
+                return { content: [{ type: "text", text: `**#${roomName} ACL at ${hostAddr}:**\n${lines.join("\n")}${result.warning ? `\nWarning: ${result.warning}` : ""}` }], details: { room: roomName, host: hostAddr, federated: true, acl, ...(result.warning ? { warning: result.warning } : {}) } };
+              }
+              if (opName === "links" || opName === "link" || opName === "unlink") {
+                const links = result.links ?? [];
+                const lines = links.map((link) => `- #${link.from} → ${link.level}`);
+                return { content: [{ type: "text", text: `**#${roomName} links at ${hostAddr}:**\n${lines.length ? lines.join("\n") : "(no links)"}` }], details: { room: roomName, host: hostAddr, federated: true, links } };
+              }
+              if (roomName) {
                 // Remember the room and the entry we just posted: a later post while the
                 // gateway is down must be recognised as a continuation, not a new room.
                 const dir = getIntercomDirPath();

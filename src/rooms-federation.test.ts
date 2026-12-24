@@ -97,3 +97,58 @@ test("the local outbox queues, lists and removes envelopes by request id", () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("room envelopes carry the federated gateway ops and additive fields", () => {
+  const listRequest = parseRoomEnvelope(buildRoomEnvelope({ kind: "request", room: "", requestId: "r1", op: "list" }));
+  assert.ok(listRequest);
+  assert.equal(listRequest.op, "list");
+  assert.equal(listRequest.room, "");
+
+  const grant = parseRoomEnvelope(buildRoomEnvelope({
+    kind: "request",
+    room: "design",
+    requestId: "r2",
+    op: "grant",
+    participant: "worker@fed:abcd1234",
+    level: "comment",
+  }));
+  assert.equal(grant?.participant, "worker@fed:abcd1234");
+  assert.equal(grant?.level, "comment");
+
+  const link = parseRoomEnvelope(buildRoomEnvelope({
+    kind: "request",
+    room: "design",
+    requestId: "r3",
+    op: "link",
+    sourceRoom: "ops",
+    level: "read",
+    filter: { kinds: ["decision"], topics: ["release"] },
+  }));
+  assert.equal(link?.sourceRoom, "ops");
+  assert.deepEqual(link?.filter, { kinds: ["decision"], topics: ["release"] });
+
+  const result = parseRoomEnvelope(buildRoomEnvelope({
+    kind: "result",
+    room: "design",
+    requestId: "r2",
+    ok: true,
+    acl: [
+      {
+        participant: "alice",
+        level: "admin",
+        resolved: { status: "connected", sessionId: "id-1", name: "alice" },
+      },
+    ],
+    warning: "participant \"typo\" does not match any currently connected session",
+    rooms: [{ room: "design", level: "read" }],
+    links: [{ from: "ops", level: "read" }],
+  }));
+  assert.equal(result?.acl?.[0]?.resolved.status, "connected");
+  assert.match(String(result?.warning), /typo/);
+  assert.deepEqual(result?.rooms, [{ room: "design", level: "read" }]);
+  assert.equal(result?.links?.[0]?.from, "ops");
+
+  assert.equal(parseRoomEnvelope(JSON.stringify({ gentleIntercomRoom: 1, kind: "request", room: "design", op: "grant", level: "bogus" }))?.level, "bogus");
+  assert.equal(parseRoomEnvelope(JSON.stringify({ gentleIntercomRoom: 1, kind: "request", room: "design", op: "nope" })), null);
+  assert.equal(parseRoomEnvelope(JSON.stringify({ gentleIntercomRoom: 1, kind: "request", room: "", op: "read" })), null);
+});

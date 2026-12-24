@@ -401,6 +401,18 @@ cuando el gateway no responde para una sala existente: la herramienta devuelve `
 true`, avisa al operador y ofrece `outbox`/`flush`; una sala nueva necesita gateway vivo
 (`room_host_offline`).
 
+**Operaciones federadas de sala (CLI/gateway).** El sobre es aditivo dentro de la versión 1:
+`op` puede ser también `list`, `acl`, `grant`, `revoke`, `links`, `link` o `unlink`; las
+peticiones llevan opcionalmente `participant`, `level`, `sourceRoom` y `filter`; los
+resultados llevan `rooms` (`[{room, level}]`), `acl` (entradas resueltas como en `room acl`
+local), `links` y `warning`. Una petición `list` no direcciona sala (`room` vacío). La
+identidad remota sigue viniendo sólo del prefijo firmado. La sesión gateway debe ser admin
+de la ACL de la sala; `list` devuelve las salas que administra el gateway donde el remoto
+tiene `read` o superior; lectura/escritura conservan sus niveles; `acl`, `grant`, `revoke`,
+`links`, `link` y `unlink` exigen además que el remoto sea `admin` (`E_ROOM_FORBIDDEN` si
+no). Los gateways viejos ignoran ops desconocidas, así que la CLI informa `E_ROOM_TIMEOUT`
+si no llega resultado.
+
 
 **Fan-out y avisos.** Además de los miembros unidos (que reciben `room_entry` si anunciaron
 `rooms-v1`), el broker añade destinatarios derivados del log:
