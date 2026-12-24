@@ -110,7 +110,7 @@ test("initialize answers with protocolVersion, tools capability and serverInfo",
   assert.equal(parsed.result.serverInfo.name, "gentle-intercom-mcp");
 });
 
-test("tools/list exposes the six intercom tools", async () => {
+test("tools/list exposes the intercom tools including rooms", async () => {
   const server = new McpServer(new FakeClient(), { name: "worker" });
   const response = await server.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
   assert.ok(response);
@@ -120,10 +120,11 @@ test("tools/list exposes the six intercom tools", async () => {
     "intercom_list",
     "intercom_pending",
     "intercom_reply",
+    "intercom_room",
     "intercom_send",
     "intercom_status",
   ]);
-  assert.equal(MCP_TOOLS.length, 6);
+  assert.equal(MCP_TOOLS.length, 7);
 });
 
 test("notifications get no response line", async () => {

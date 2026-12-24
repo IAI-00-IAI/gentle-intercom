@@ -1,0 +1,129 @@
+---
+okf_version: "0.2"
+type: Reference
+title: "CLI room contract (for hosts and daemons)"
+description: "Stable JSON shapes, exit codes, operator identity, environment, pagination, federation limits and push behaviour of the gentle-intercom room CLI, for the companion daemon and any non-TUI consumer."
+tags: [intercom, rooms, cli, contract, reference, companion]
+status: current
+author: "agent:laby"
+generated:
+  by: "agent:laby"
+  at: "2026-12-23T18:00:00+01:00"
+sources:
+  - "src/cli.ts (room command, reportFailure, operator identity from SOFY c82a114)"
+  - "src/broker/client.ts RoomReply shapes and src/broker/broker.ts room handlers"
+language: en-EN
+---
+
+# CLI room contract (for hosts and daemons)
+
+Answers the six questions raised by ORQ/CODY for the companion rooms UI.
+
+## 1. Invocation, environment and operator identity
+
+- Binary: package bin **`gentle-intercom`** (trampoline `src/cli.mjs`; needs the package's `tsx`, i.e. an installed package or a clone with `npm install`). From a clone: `node src/cli.mjs room …` in the package directory.
+- The CLI talks to the **local broker** and does not start it; it must be running (any Pi session with the extension starts it).
+- `PI_CODING_AGENT_DIR` must be the **same agent dir** as the Pi sessions (default `~/.gentle-shell/agent`); `GENTLE_INTERCOM_SCOPE_ID` must match the sessions' pool when pools are used. `HOME` only matters when `PI_CODING_AGENT_DIR` is unset.
+- Operator identity: `--name <operator>` or `GENTLE_INTERCOM_OPERATOR_NAME` (default `human`), 1–64 chars of `[A-Za-z0-9._-]`; the name **is also the stable session id**. Room commands are operator commands and use it (plain `list` has no stable id); **`--name` is accepted on every room op** (list/join/leave/post/propose/decide/read/grant/revoke/acl/link/unlink/links/outbox/flush).
+- **Concurrency**: two live CLI processes with the same operator name collide — the second registration is refused because the id is held by the live first process (the broker answers a held-session error; the CLI reports a connection failure with code `E_CONNECTION`). `inbox --wait` holds the name for its whole window; a short `room …` call holds it only for that invocation.
+- **Recommendation for the daemon**: give it its own identity, e.g. `--name companion` (or `GENTLE_INTERCOM_OPERATOR_NAME=companion`), so it never collides with a human terminal using `human`; one name per daemon instance. All room commands are one-shot (connect, run the op, disconnect).
+
+## 2. JSON contract (`--json`)
+
+Every command prints one JSON object per invocation when `--json` is passed.
+
+**Success** `{ "ok": true, ... }`:
+
+| Op | Extra fields |
+|---|---|
+| `room list` | `rooms: [{ room, members, lastSeq }]` |
+| `room join` / `room leave` | `room`, `seq?` (last seq after join) |
+| `room post` / `propose` / `decide` | `room`, `seq`, `entry` (the appended entry), `entryId` |
+| `room read` | `room`, `entries: RoomEntry[]`, `nextSeq` |
+| `room grant` / `revoke` / `acl` | `room`, `acl: [{ participant, level }]` |
+| `room link` / `unlink` / `links` | `room`, `links: [{ from, level, filter? }]` |
+| `room outbox` | `outbox: [{ room, host, envelope }]` |
+| `room flush` | `sent`, `kept` |
+
+**Error** `{ "ok": false, "code": "E_…", "error": "<human message>", "reason"?: "timeout" }` — `code` is always present on room failures:
+broker codes `E_ROOM_FORBIDDEN`, `E_ROOM_INVALID`, `E_ROOM_NOT_FOUND`, `E_ROOM_REF`, `E_ROOM_DUPLICATE`, `E_ROOM_LAST_ADMIN`, `E_ROOM_REFUSED`, `E_ROOM_UNSUPPORTED`; CLI codes `E_USAGE`, `E_CONNECTION`, `E_INVALID`.
+
+**Exit codes**: `0` success; `1` failure (usage, connection, room refusal/error; `room flush` returns 1 when anything kept); `2` ask timeout (not used by `room`).
+
+**Attribution (`via`)**: `room post|propose|decide` accept `--via-device <device>` and/or
+`--via-label <label>` (1–120 chars each, no control characters); the entry then carries
+`via: { device?, label? }` in `room read` and the ack `entry`. Without flags the entry has no
+`via` (console default). The broker advertises `room-via-v1`; an older broker ignores the field.
+
+## 3. Federated rooms
+
+- `room list` and every CLI room op are **local** to this broker and scope (rooms granted to the operator in the ACL). Federated rooms are **not** listed.
+- Federated room ops need the gateway address (`host: "<gatewaySessionId>@fed:<fp>"`) and are implemented **only in the Pi extension `intercom` tool**; they rely on federated reply envelopes arriving at the Pi session's input handler. A standalone CLI or MCP server cannot receive those envelopes today, so the CLI has no `--host`. A companion daemon that needs federated rooms must bridge through a Pi session (or wait for a daemon-side listener, not built).
+- `room outbox`/`room flush` act on the local outbox file written by the extension when a federated gateway was unreachable; `flush` resends via the companion daemon (best effort, no reply confirmation).
+
+## 4. Pagination
+
+`room read <room> --since <seq> --limit <n> --json` returns entries with `seq > since` (default 0, `limit` default 50, max 200) and `nextSeq` (last assigned seq in the room). Continue with `--since <last entry seq>`; `nextSeq` tells whether anything remains (`lastSeq > last entry seq`).
+
+## 5. Push
+
+There is **no push to non-members**. The broker sends `room_entry` only to joined members whose client advertised `rooms-v1` (Pi extension sessions). CLI and MCP get nothing pushed: the daemon polls `room read --since <cursor>`. `room join` returns the current `seq` (cursor to start from) and adds the operator to fan-out; `room leave` removes it.
+
+## 6. Room notices (inbox)
+
+A targeted participant that is offline (or connected without `rooms-v1`, as the CLI and MCP
+are) receives the room notice as an **ordinary intercom `message`**:
+
+- structure: a normal `message` frame/event whose `message` has id
+  `room-notice:<room>:<entryId>`, `content.text` like
+  `[room #design seq 12] message from bob (replyTo: p1): hola`, and the additive field
+  `roomNotice: { room, seq, kind, entryId }`. `from` is the author's session info when
+  connected, otherwise a synthetic `<author>` session. `noWake` is preserved.
+- how to read it: CLI `inbox`/`tail` (`--json` gives `{from,id,text,replyTo?}`; the text starts
+  with `[room #…]`), MCP `intercom_pending` (text includes the prefix), a Pi session gets it
+  as an incoming message; the entry itself stays in the room log for `room read --since`.
+  Offline notices are persisted per scope in `<intercomDir>/room-notices/` for 24 h and
+  flushed once when a session with the target id or name registers.
+- who gets what: proposals and decisions → every room participant (ACL ≥ read ∪ authors ∩
+  ACL); messages in a proposal thread → thread participants; plain messages → joined members
+  only. Connected `rooms-v1` participants get `room_entry` instead, never both.
+
+## 7. Room ACL participant identities
+
+- A local session matches an ACL entry by its full `SessionInfo.id` (long UUID) or its full
+  `SessionInfo.name` (session name/alias), case insensitive. The short 8-character id shown by
+  `list` is not an ACL identifier.
+- CLI operators register with `id = name = --name` (or `GENTLE_INTERCOM_OPERATOR_NAME`,
+  default `human`), so granting `human` (or the chosen operator name) targets that shell
+  operator.
+- `grant` does not validate existence: any non-empty string is stored. A typo or an id of a
+  session that no longer exists is a dead entry; there is no implicit "human" bucket.
+- Federated participants use `<sessionId>@fed:<fp8>` (8-hex daemon fingerprint prefix), the
+  identity verified by the gateway that relays the entry.
+- Matching happens by id or name when the ACL is consulted: renaming a session (changing its
+  alias) invalidates an entry granted by the old name; an entry granted by the stable session
+  id keeps matching.
+
+### Resolved ACL entries (additive output)
+
+`room acl`, `grant` and `revoke` keep the wire frame unchanged (`room_acl_result { requestId,
+room, acl: [{ participant, level }] }`) and enrich the output client-side against
+`listSessions()`:
+
+- **JSON** (`--json`, tool `details`): every `acl` entry adds
+  `resolved: { status: "connected" | "offline" | "federated" | "link" | "unknown", name?: string, sessionId?: string }`:
+  - `connected`: matched a live session by full id or full name (case-insensitive), with
+    `sessionId` and `name` when the session has one;
+  - `offline`: a full session UUID (8-4-4-4-12 hex) that no live session has — dead entry or
+    offline session;
+  - `federated`: `<sessionId>@fed:<hex>`; `link`: `#room`; `unknown`: anything else (name of an
+    offline session, typo, offline operator name).
+  Without a roster (old client, `listSessions` failed) roster-dependent entries are `unknown`
+  and nothing fails. `grant` adds top-level `warning?: string` when the granted participant
+  matches no connected session and is not `@fed:`/`#room`; the grant still succeeds (text mode
+  prints the warning to stderr).
+  Shape: `{ ok: true, room, acl: [{ participant, level, resolved }], warning? }`.
+- **Text** appends the resolution to each line: `bob: comment (connected as "bob")`,
+  `<uuid>: read (no connected session; dead entry or offline session)`,
+  `x@fed:ab12: read (federated)`, `#ops: comment (linked room)`,
+  `typo: read (does not match a connected session or known operator)`.

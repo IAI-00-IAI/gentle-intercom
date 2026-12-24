@@ -362,3 +362,85 @@ antiguo nunca reciba una trama que no sabe leer:
   comprobación de preguntas mutuas solo cuenta aristas bloqueantes (`broker.ts`).
 - Las aristas diferidas viven en memoria como todas las aristas de pregunta actuales: un
   reinicio del broker las pierde.
+
+
+## 8. Salas (`rooms-v1`)
+
+Una sala es una sesión virtual del broker (`#nombre`) con un log JSONL append-only en
+`<intercomDir>/rooms/<scope>/<room>.jsonl` y su ACL en `<room>.acl.json`; las entradas llevan
+un `seq` por sala (`message` | `proposal` | `decision`, inmutables, `replyTo`/`topic`/`basis`/
+`supersedes`). Aditivo dentro de v1 y con puerta por capacidad: el broker anuncia `rooms-v1`
+en `registered.features`; el cliente lo anuncia en `register.features`; las tramas nuevas
+solo se envían a clientes que lo anunciaron.
+
+- Cliente → broker: `room_join`, `room_leave`, `room_post`, `room_read`, `room_list`,
+  `room_acl` (`list|grant|revoke`), `room_links` (`list|set|remove`), cada una con `requestId`.
+- Broker → cliente: `room_ack`, `room_entries`, `room_list_result`, `room_acl_result`,
+  `room_links_result`, `room_error`, y fan-out `room_entry` a los miembros unidos que anunciaron `rooms-v1`.
+- Los niveles de ACL son ordenados `read < comment < propose < decide < admin` y cierran por
+  defecto; el primer `room_join` crea la sala con quien entra como `admin`. `room_post` pide
+  `comment` (message), `propose` (proposal) o `decide` (decision); `replyTo`/`basis`/
+  `supersedes` deben existir en la misma sala; `entryId` es idempotente.
+- Una sesión `admin` puede publicar con `onBehalfOf` (lo usa el gateway federado para
+  registrar la entrada de un miembro remoto con su identidad federada).
+- **Atribución (`room-via-v1`)**: una entrada puede llevar un `via: { device?: string, label?: string }`
+  opcional y auto-declarado (1–120 caracteres cada uno, sin caracteres de control, al menos un
+  campo). El broker lo guarda en `RoomEntry.via` y lo devuelve en `room_read` y en la entrada
+  del `room_ack`; valores inválidos se rechazan con `E_ROOM_INVALID`. Es atribución, no
+  autenticación; los brokers sin `room-via-v1` ignoran el campo. `registered.features` anuncia
+  `room-via-v1`.
+
+**Salas federadas** cruzan máquinas como mensajes federados de intercom cuyo texto es un
+sobre JSON de sala (`{"gentleIntercomRoom":1,"kind":"request|result|replicate","room":…}`)
+dirigido a la sesión gateway (`<gatewaySessionId>@fed:<fingerprint>`). El gateway autoriza al
+participante verificado por el daemon `<sessionId>@fed:<fp8>` contra la ACL de la sala, aplica
+la op en su nombre y responde con un sobre `result`; cada entrada nueva se replica a los
+demás participantes federados de la ACL (`replicate`). Los miembros guardan un espejo local
+(`rooms-remote.json`) para lecturas sin conexión y un outbox persistente (`rooms-outbox/`)
+cuando el gateway no responde para una sala existente: la herramienta devuelve `queued:
+true`, avisa al operador y ofrece `outbox`/`flush`; una sala nueva necesita gateway vivo
+(`room_host_offline`).
+
+
+**Fan-out y avisos.** Además de los miembros unidos (que reciben `room_entry` si anunciaron
+`rooms-v1`), el broker añade destinatarios derivados del log:
+- una `proposal` nueva y toda `decision` van a **todos los participantes de la sala** P(room) =
+  entradas de ACL con nivel `read` o superior ∪ autores del log cuyo id/nombre coincide con la
+  ACL vigente (nunca el autor de la propia entrada);
+- un `message` que pertenece al hilo de una propuesta va a **los participantes de la propuesta**
+  Q(P) = autores de las entradas del hilo ∩ ACL vigente. El hilo de una propuesta es: la
+  propuesta; toda entrada cuyo `replyTo` resuelve al hilo; las decisiones que la citan por
+  `replyTo` o `basis`; las respuestas a esas decisiones; y las entradas sin cadena por
+  `replyTo`/`basis` cuyo `topic` coincide, asociadas a la última propuesta anterior con ese
+  topic;
+- un `message` suelto fuera de un hilo de propuesta se queda solo en miembros unidos.
+
+Un participante conectado que anunció `rooms-v1` recibe `room_entry`; uno conectado sin
+`rooms-v1` (CLI, MCP, clientes antiguos) recibe un `message` normal de aviso; uno offline recibe
+el aviso persistido en `room-notices/<scope>.jsonl` (24 h) y se le entrega como `message` normal
+al registrarse. El aviso lleva id determinista `room-notice:<room>:<entryId>`, texto con prefijo
+`[room #<room> seq <seq>] …` y el campo aditivo `roomNotice { room, seq, kind, entryId }` en
+Message; la entrada sigue estando en el log para `room read`. `noWake` se conserva en el aviso.
+Los participantes federados mantienen la réplica actual (cada entrada a cada `@fed` de la ACL).
+
+**Identidades de participante en la ACL de sala.** Una sesión local casa con una entrada de
+ACL por su `SessionInfo.id` completo (el UUID largo) o por su `SessionInfo.name` completo
+(nombre/alias de sesión), sin distinguir mayúsculas; el id corto de 8 caracteres que muestra
+`list` **no** sirve para la ACL. Los operadores CLI se registran con `id = name = --name` (por
+defecto `human`). `grant` **no** valida que el participante exista: se guarda cualquier cadena
+no vacía, así que una errata deja una entrada muerta (no hay un cajón implícito «human»). Los
+participantes federados se guardan como `<sessionId>@fed:<fp8>` (el prefijo de huella de 8 hex
+que escribe el daemon) y los verifica el gateway que reenvía la entrada. El emparejamiento se
+hace por nombre o id en el momento de consultar la ACL, así que renombrar una sesión invalida
+una entrada concedida por su nombre antiguo; una entrada concedida por el id estable de sesión
+sigue casando.
+
+La resolución de la ACL contra el roster vivo (`resolved`) y el aviso no bloqueante en `grant` son enriquecimientos de salida en el cliente; el frame `room_acl_result { requestId, room, acl }` no cambia.
+
+**Los enlaces de sala** van con su propia feature `room-links-v1` en `registered.features` (brokers anteriores a los enlaces anuncian `rooms-v1` sin ella; un cliente no debe enviar `room_links` a esos brokers porque las tramas cliente desconocidas tiran el socket). Tramas: `room_links` y `room_links_result`. el admin de
+una sala destino enlaza una sala origen (`set { from, level, filter? }`) para reenviar sus
+entradas. El reenvío exige que el nivel del enlace cubra el tipo (`comment` para `message`,
+`propose` para `proposal`, `decide` para `decision`) y el filtro opcional (`kinds`, `topics`).
+La entrada reenviada conserva el `id` original (dedupe), recibe su propio `seq` en el destino y
+lleva `origin { room, id, chain }`; el reenvío recursa como máximo 4 saltos y nunca hacia una
+sala presente en `chain`, así que las salas enlazadas no pueden realimentarse.

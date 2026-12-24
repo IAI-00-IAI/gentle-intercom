@@ -57,22 +57,22 @@ conserva sin modificar en [LICENSE-MIT](./LICENSE-MIT).
 
 ## Instalación
 
-**En npm y en el repositorio.** `gentle-intercom` está publicado en npm — última `0.20.9`, con
+**En npm y en el repositorio.** `gentle-intercom` está publicado en npm — última `0.21.0`, con
 procedencia (provenance) mediante trusted publishing — así que hay dos caminos, y una regla que
-evita que los dos envejezcan mal. (El tarball de npm de 0.20.9 todavía arrastra la frase vieja
+evita que los dos envejezcan mal. (El tarball de npm desde 0.21.0 ya no arrastra la frase vieja
 «todavía no está en npm» en su README; se corregirá en npm con la próxima release.)
 
 **Dentro de un agente de gentle-shell** — la extensión y su skill, donde el shell las busca:
 
 ```bash
-gentle-shell install npm:gentle-intercom@0.20.9
+gentle-shell install npm:gentle-intercom@0.21.0
 ```
 
-`gentle-shell` reenvía `install` a `pi install`, así que `pi install npm:gentle-intercom@0.20.9` es
+`gentle-shell` reenvía `install` a `pi install`, así que `pi install npm:gentle-intercom@0.21.0` es
 el mismo comando desde un Pi sin shell. Desde el repositorio, en cambio, fijando la etiqueta:
 
 ```bash
-gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.9
+gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.21.0
 ```
 
 En cualquiera de los dos casos añade el paquete a `settings.json`; el skill llega como
@@ -81,10 +81,10 @@ En cualquiera de los dos casos añade el paquete a `settings.json`; el skill lle
 **En las dependencias de un proyecto** — para un árbol que lo incorpore:
 
 ```bash
-npm install gentle-intercom@0.20.9
+npm install gentle-intercom@0.21.0
 ```
 
-O desde el repositorio: `npm install github:IAI-00-IAI/gentle-intercom#v0.20.9`.
+O desde el repositorio: `npm install github:IAI-00-IAI/gentle-intercom#v0.21.0`.
 
 **Dos gramáticas, y no son intercambiables:** `git:host/ruta@ref` para el instalador de Pi,
 `host/ruta#ref` para npm a secas — y, al instalar desde el registro a través de Pi, `npm:pkg@version`.
@@ -108,7 +108,7 @@ ninguna puede ver por qué falla el `ask`.
 
 **Una versión escrita dentro de un documento caduca por diseño, y ésta caducó: decía `v0.20.0`
 cuando ya estaba la `v0.20.3`, y copiarla instalaba una build sin la dirección de vuelta, sin el
-skill que nombra `@fed:` y sin el `ask` asíncrono.** Las líneas de arriba están fijadas a `0.20.9`;
+skill que nombra `@fed:` y sin el `ask` asíncrono.** Las líneas de arriba están fijadas a `0.21.0`;
 antes de copiarlas, lee la actual con `npm view gentle-intercom version`. **Fija una etiqueta o una
 versión; una rama que se mueve es un paquete cuya versión no dice nada.**
 
@@ -134,6 +134,14 @@ Ejemplos listos para copiar de las tres puertas (herramienta `intercom` de Pi, h
 `intercom_*`, CLI `gentle-intercom`), una receta de seis pasos para probar el canal de extremo a
 extremo y los fallos típicos: [`docs/usage-examples_es-ES.md`](docs/usage-examples_es-ES.md)
 ([inglés](docs/usage-examples.md)).
+
+**Salas (rooms)**: varios agentes comparten un log persistente y revisable (debate, propuestas y
+decisiones) en lugar de mensajes 1↔1. La sala es una sesión virtual `#nombre` del broker con log
+append-only en disco, permisos por sala (`read < comment < propose < decide < admin`) y federación
+vía gateway (propuestas y decisiones se reenvían a todos los participantes; los mensajes de un hilo de propuesta a sus participantes; aviso inbox para offline); se usa con `intercom({ action: "room", op })`, la herramienta MCP `intercom_room` y
+`gentle-intercom room`. Las salas pueden enlazarse entre sí (`op: "link"` con nivel, `kinds` y
+`topics`; procedencia y límite de saltos) y el overlay `/gi-rooms` permite leerlas y publicar en
+ellas desde la TUI (`n` en la lista une o crea sala; el compositor admite `p:` propuesta, `d:` decisión, `leave` para salir y, para admins, `g: participante nivel`, `x: participante` y `acl` para ver la ACL). Detalle en el README inglés (sección «Rooms») y en `docs/usage-examples_es-ES.md`.
 
 ## Qué hay en el README inglés
 

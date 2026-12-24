@@ -74,6 +74,75 @@ queued by the server and the host's agent sees them when it calls
 by its **full roster name** (which includes the description, e.g.
 `/LABY: Laboratorio`) or by session id; a short alias is not enough.
 
+## 2b. Rooms (multi-agent, persistent)
+
+```ts
+intercom({ action: "room", op: "list" })
+intercom({ action: "room", op: "join", room: "design" })             // creates it with you as admin
+intercom({ action: "room", op: "grant", room: "design", participant: "worker", level: "comment" })
+intercom({ action: "room", op: "post", room: "design", message: "I think A because…" })
+intercom({ action: "room", op: "propose", room: "design", topic: "codec", message: "use A" })
+intercom({ action: "room", op: "decide", room: "design", topic: "codec", message: "adopt A", replyTo: "<proposal id>", basis: ["<arg id>"] })
+intercom({ action: "room", op: "read", room: "design", since: 0 })
+```
+
+Attribution on entries: `gentle-intercom room post design --text "…" --via-device movil-ricardo --via-label Ricardo`
+(entry `via: {device, label}`; omitted on the console).
+
+MCP (`intercom_room`): `{ "op": "join", "room": "design" }`, `{ "op": "post", "room": "design", "message": "…" }`,
+`{ "op": "read", "room": "design", "since": 0 }`. CLI: `gentle-intercom room join design`,
+`gentle-intercom room post design --text "…"`, `gentle-intercom room read design --since 0`.
+
+Federated room: pass `host: "<gatewaySessionId>@fed:<fingerprint>"` (e.g. `human@fed:6f6285b6`) on
+`join`/`post`/`propose`/`decide`/`read`. Offline host: a new room fails (`room_host_offline`); a post
+to an existing room is queued (`queued: true`) and the operator is notified — `room outbox` lists it,
+`room flush` retries.
+
+For daemons/hosts using the CLI: see [rooms-cli-contract.md](rooms-cli-contract.md).
+
+Fan-out: proposals and decisions reach every room participant; messages in a proposal thread reach the proposal's participants (replyTo/basis/topic); connected `rooms-v1` clients get `room_entry`, offline participants get an inbox message notice (`room-notice:<room>:<entryId>`, read with `inbox`/`intercom_pending`/`room read`).
+
+`room acl` and `room grant` outputs resolve each participant against the live roster (`resolved: {status, name?, sessionId?}` in JSON; `(connected as "bob")` etc. in text) and `grant` adds a non-blocking `warning` for a participant no connected session matches.
+
+### Rooms as interlocutors and the overlay
+
+```ts
+intercom({ action: "room", op: "link", room: "target", sourceRoom: "source", level: "decide", kinds: ["decision"], topics: ["codec"] })
+intercom({ action: "room", op: "links", room: "target" })
+intercom({ action: "room", op: "unlink", room: "target", sourceRoom: "source" })
+```
+
+Forwarded entries keep their id (dedupe), carry `origin` and stop after 4 hops. CLI:
+`gentle-intercom room link target --source-room source --level decide`. In the TUI, `/gi-rooms`
+opens the rooms overlay: `n` in the room list joins or creates a room (the first join creates
+it, creator admin); Enter opens the selected room; plain text posts a message, `p: topic | text`
+proposes, `d: topic | text` adopts a decision, `leave` leaves the room; as a room admin,
+`g: participant level` grants, `x: participant` revokes and `acl` shows or hides the ACL panel.
+CLI room ops all accept `--name <operator>` (default `human`).
+
+```
+╭──────────────────────────────────────────────────────────────────────────────────────╮
+│ Rooms                                                                                │
+│ ↑/↓ select • Enter open • Esc close                                                  │
+├──────────────────────────────────────────────────────────────────────────────────────┤
+│ > #design (3 members, last seq 4)                                                    │
+│   #ops (1 member, last seq 0)                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+
+╭──────────────────────────────────────────────────────────────────────────────────────╮
+│ #design                                                                              │
+│ ↑/↓ scroll • Esc back • Enter send • p: topic | text proposes • d: decides           │
+├──────────────────────────────────────────────────────────────────────────────────────┤
+│ #1 [message] alice: propongo partir el codec en dos capas                            │
+│ #2 [proposal] bob (topic: codec): usar framing v1 con sobre JSON                     │
+│ #3 [message] carol (via #ops): en ops ya lo usamos así                               │
+│ #4 [decision] alice (topic: codec; replyTo: p1; basis: m1,p1): adoptamos el sobre    │
+│ JSON                                                                                 │
+├──────────────────────────────────────────────────────────────────────────────────────┤
+│ > p: codec | adoptamos el sobre JSON                                                 │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+```
+
 ## 3. From the shell (CLI)
 
 ```bash

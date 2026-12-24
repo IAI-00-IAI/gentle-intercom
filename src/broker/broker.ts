@@ -1,5 +1,5 @@
 import net from "net";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync, unlinkSync } from "fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, unlinkSync } from "fs";
 import { join } from "path";
 import { createHash, randomUUID } from "crypto";
 import { writeMessage, createMessageReader, MAX_FRAME_BYTES } from "./framing.ts";
@@ -19,8 +19,8 @@ import {
 import { getAskTimeoutMs } from "../config.ts";
 import { envRenamed } from "../env-compat.ts";
 import { sameCwd } from "../cwd.ts";
-import { ASK_DEFER_FEATURE, EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE } from "../types.ts";
-import type { DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapability, MessageControl, MessageReceiptStatus } from "../types.ts";
+import { ASK_DEFER_FEATURE, EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, ROOM_LINKS_FEATURE, ROOMS_FEATURE, ROOM_VIA_FEATURE, SESSION_HELD_ERROR_CODE } from "../types.ts";
+import type { ClientMessage, DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapability, MessageControl, MessageReceiptStatus, RoomAclEntry, RoomEntry, RoomInfo, RoomLevel, RoomLink, RoomLinkFilter, RoomVia } from "../types.ts";
 import { ExtensionStateManager } from "./extension-state.ts";
 import { assertNoLiveBroker } from "./runtime-claim.ts";
 import { resolveHerdrLocations } from "../herdr-location.ts";
@@ -39,6 +39,9 @@ const LISTEN_TARGET = getBrokerListenTarget();
 const PID_PATH = join(INTERCOM_DIR, "broker.pid");
 const PORT_PATH = getBrokerPortFilePath(INTERCOM_DIR);
 const PENDING_ASKS_DIR = join(INTERCOM_DIR, "pending-asks");
+const ROOMS_DIR = join(INTERCOM_DIR, "rooms");
+const ROOM_NOTICES_DIR = join(INTERCOM_DIR, "room-notices");
+const ROOM_NOTICE_TTL_MS = 24 * 60 * 60 * 1000;
 const BROKER_STATE_ID = randomUUID();
 const MAX_SESSIONS = 128;
 const MAX_UNREGISTERED_CONNECTIONS = 32;
@@ -227,6 +230,105 @@ function scopedPendingAskRecordPath(scopeId: string | undefined, messageId: stri
   return join(PENDING_ASKS_DIR, `${scopeHash}-${encodeURIComponent(messageId)}.json`);
 }
 
+const ROOM_LEVELS: readonly RoomLevel[] = ["read", "comment", "propose", "decide", "admin"];
+
+function isRoomName(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
+}
+
+function isRoomLevel(value: unknown): value is RoomLevel {
+  return typeof value === "string" && (ROOM_LEVELS as readonly string[]).includes(value);
+}
+
+function roomLevelRank(level: RoomLevel): number {
+  return ROOM_LEVELS.indexOf(level);
+}
+
+function isPersistedRoomEntry(value: unknown): value is RoomEntry {
+  if (!isRecord(value) || !isRecord(value.from)) return false;
+  return typeof value.id === "string"
+    && typeof value.room === "string"
+    && (value.kind === "message" || value.kind === "proposal" || value.kind === "decision")
+    && typeof value.text === "string"
+    && typeof value.ts === "number"
+    && typeof value.seq === "number"
+    && typeof value.from.id === "string";
+}
+
+function isPersistedRoomAclEntry(value: unknown): value is RoomAclEntry {
+  return isRecord(value) && typeof value.participant === "string" && isRoomLevel(value.level);
+}
+
+const MAX_ROOM_HOPS = 4;
+
+function isRoomEntryKind(value: unknown): value is RoomEntry["kind"] {
+  return value === "message" || value === "proposal" || value === "decision";
+}
+
+function validateRoomLinkFilter(value: unknown): RoomLinkFilter | undefined | null {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return null;
+  const filter: RoomLinkFilter = {};
+  if (value.kinds !== undefined) {
+    if (!Array.isArray(value.kinds) || value.kinds.length === 0 || !value.kinds.every(isRoomEntryKind)) return null;
+    filter.kinds = [...value.kinds] as RoomEntry["kind"][];
+  }
+  if (value.topics !== undefined) {
+    if (!Array.isArray(value.topics) || value.topics.length === 0 || !value.topics.every((topic) => typeof topic === "string" && topic.length > 0)) return null;
+    filter.topics = [...value.topics] as string[];
+  }
+  return filter;
+}
+
+/** device/label: optional strings 1-64 chars, no control characters; at least one present. */
+function validateRoomVia(value: unknown): RoomVia | undefined | null {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return null;
+  for (const key of Object.keys(value)) {
+    if (key !== "device" && key !== "label") return null;
+  }
+  const via: RoomVia = {};
+  for (const key of ["device", "label"] as const) {
+    const raw = value[key];
+    if (raw === undefined) continue;
+    if (typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (trimmed.length === 0 || trimmed.length > 120 || /[\x00-\x1f\x7f]/.test(trimmed)) return null;
+    via[key] = trimmed;
+  }
+  if (via.device === undefined && via.label === undefined) return null;
+  return via;
+}
+
+function isPersistedRoomLink(value: unknown): value is RoomLink {
+  return isRecord(value)
+    && typeof value.from === "string"
+    && isRoomLevel(value.level)
+    && (value.filter === undefined || validateRoomLinkFilter(value.filter) !== null);
+}
+
+/** Pending inbox notice for an offline room participant (delivered on register). */
+interface RoomNoticeRecord {
+  identity: string;
+  room: string;
+  entryId: string;
+  from: SessionInfo;
+  message: Message;
+  createdAt: number;
+}
+
+interface BrokerRoom {
+  name: string;
+  scopeId?: string;
+  entries: RoomEntry[];
+  /** Next sequence number to assign; entries carry 1..nextSeq-1. */
+  nextSeq: number;
+  acl: RoomAclEntry[];
+  links: RoomLink[];
+  /** Session keys (scope + id) that joined the room; membership is live, not persisted. */
+  members: Set<string>;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -261,6 +363,7 @@ function ensurePendingAskRecordDir(): void {
 class IntercomBroker {
   private sessions = new Map<string, ConnectedSession>();
   private askEdges = new Map<string, AskEdge>();
+  private rooms = new Map<string, BrokerRoom>();
   private messageReceiptRoutes = new Map<string, MessageReceiptRoute>();
   private disconnectedSessions = new Map<string, DisconnectedSession>();
   private mailboxMessages: MailboxMessage[] = [];
@@ -623,12 +726,13 @@ class IntercomBroker {
         writeMessage(socket, {
           type: "registered",
           sessionId: id,
-          features: [EXTENSION_BUS_FEATURE, EXACT_SEND_FEATURE, ASK_DEFER_FEATURE],
+          features: [EXTENSION_BUS_FEATURE, EXACT_SEND_FEATURE, ASK_DEFER_FEATURE, ROOMS_FEATURE, ROOM_LINKS_FEATURE, ROOM_VIA_FEATURE],
         });
         this.broadcast({ type: "session_joined", session: info }, key, scopeId);
 
         this.recomputeNamespaceOwners();
         this.flushMailboxForSession(connectedSession);
+        this.flushRoomNotices(connectedSession);
 
         if (extensions) {
           for (const ext of extensions) {
@@ -1178,8 +1282,794 @@ class IntercomBroker {
         break;
       }
 
+      case "room_join":
+      case "room_leave":
+      case "room_post":
+      case "room_read":
+      case "room_list":
+      case "room_acl":
+      case "room_links": {
+        this.handleRoomRequest(socket, currentKey, clientMessage);
+        break;
+      }
+
       default:
         throw new Error(`Unknown client message type: ${clientMessage.type}`);
+    }
+  }
+
+  // ---------------------------------------------------------------- rooms (rooms-v1)
+
+  private roomKey(scopeId: string | undefined, room: string): string {
+    return JSON.stringify([scopeId ?? null, room]);
+  }
+
+  private roomDir(scopeId: string | undefined): string {
+    return join(ROOMS_DIR, scopeId ? createHash("sha256").update(scopeId).digest("hex") : "default");
+  }
+
+  private roomLogPath(scopeId: string | undefined, room: string): string {
+    return join(this.roomDir(scopeId), `${encodeURIComponent(room)}.jsonl`);
+  }
+
+  private roomAclPath(scopeId: string | undefined, room: string): string {
+    return join(this.roomDir(scopeId), `${encodeURIComponent(room)}.acl.json`);
+  }
+
+  private ensureRoomDir(scopeId: string | undefined): void {
+    const dir = this.roomDir(scopeId);
+    mkdirSync(dir, { recursive: true, mode: INTERCOM_DIR_MODE });
+    if (process.platform !== "win32") {
+      chmodSync(dir, INTERCOM_DIR_MODE);
+    }
+  }
+
+  private loadRoom(scopeId: string | undefined, name: string): BrokerRoom | undefined {
+    const key = this.roomKey(scopeId, name);
+    const existing = this.rooms.get(key);
+    if (existing) return existing;
+    const logPath = this.roomLogPath(scopeId, name);
+    const aclPath = this.roomAclPath(scopeId, name);
+    if (!existsSync(logPath) && !existsSync(aclPath)) return undefined;
+    const entries: RoomEntry[] = [];
+    if (existsSync(logPath)) {
+      let raw = "";
+      try {
+        raw = readFileSync(logPath, "utf-8");
+      } catch {
+        raw = "";
+      }
+      for (const line of raw.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          const parsed: unknown = JSON.parse(line);
+          if (isPersistedRoomEntry(parsed)) entries.push(parsed);
+        } catch {
+          // A broken line is skipped rather than allowed to hide the whole log.
+        }
+      }
+    }
+    let acl: RoomAclEntry[] = [];
+    if (existsSync(aclPath)) {
+      try {
+        const parsed: unknown = JSON.parse(readFileSync(aclPath, "utf-8"));
+        if (Array.isArray(parsed)) acl = parsed.filter(isPersistedRoomAclEntry);
+      } catch {
+        acl = [];
+      }
+    }
+    let links: RoomLink[] = [];
+    const linksPath = this.roomLinksPath(scopeId, name);
+    if (existsSync(linksPath)) {
+      try {
+        const parsed: unknown = JSON.parse(readFileSync(linksPath, "utf-8"));
+        if (Array.isArray(parsed)) links = parsed.filter(isPersistedRoomLink);
+      } catch {
+        links = [];
+      }
+    }
+    const room: BrokerRoom = {
+      name,
+      ...(scopeId ? { scopeId } : {}),
+      entries,
+      nextSeq: entries.reduce((max, entry) => Math.max(max, entry.seq), 0) + 1,
+      acl,
+      links,
+      members: new Set(),
+    };
+    this.rooms.set(key, room);
+    return room;
+  }
+
+  private roomLinksPath(scopeId: string | undefined, room: string): string {
+    return join(this.roomDir(scopeId), `${encodeURIComponent(room)}.links.json`);
+  }
+
+  private writeRoomLinks(room: BrokerRoom): void {
+    this.ensureRoomDir(room.scopeId);
+    const path = this.roomLinksPath(room.scopeId, room.name);
+    writeFileSync(path, `${JSON.stringify(room.links, null, 2)}\n`, { mode: INTERCOM_RUNTIME_FILE_MODE });
+    restrictIntercomRuntimeFile(path);
+  }
+
+  private ensureRoomsWithLinksLoaded(scopeId: string | undefined): void {
+    const dir = this.roomDir(scopeId);
+    if (!existsSync(dir)) return;
+    let files: string[] = [];
+    try {
+      files = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const file of files) {
+      if (!file.endsWith(".links.json")) continue;
+      try {
+        this.loadRoom(scopeId, decodeURIComponent(file.slice(0, -".links.json".length)));
+      } catch {
+        // An undecodable name is not a room.
+      }
+    }
+  }
+
+  private roomLevelForIdentities(room: BrokerRoom, id: string, name?: string): RoomLevel | null {
+    const candidates = new Set<string>([id.toLowerCase()]);
+    if (name) candidates.add(name.toLowerCase());
+    let best: RoomLevel | null = null;
+    for (const entry of room.acl) {
+      if (candidates.has(entry.participant.toLowerCase())) {
+        if (best === null || roomLevelRank(entry.level) > roomLevelRank(best)) best = entry.level;
+      }
+    }
+    return best;
+  }
+
+  /** P(room): every participant with current ACL level >= read, plus log authors that match the ACL. */
+  private roomParticipantIdentities(room: BrokerRoom): Set<string> {
+    const set = new Set<string>();
+    for (const acl of room.acl) {
+      if (roomLevelRank(acl.level) < roomLevelRank("read")) continue;
+      const participant = acl.participant.trim();
+      if (!participant || participant.startsWith("#")) continue;
+      set.add(participant.toLowerCase());
+    }
+    for (const entry of room.entries) {
+      if (this.roomLevelForIdentities(room, entry.from.id, entry.from.name) === null) continue;
+      set.add(entry.from.id.toLowerCase());
+      if (entry.from.name) set.add(entry.from.name.toLowerCase());
+    }
+    return set;
+  }
+
+  /**
+   * Which proposals each entry belongs to: a proposal is its own thread; replies inherit
+   * the thread of what they answer; decisions citing a proposal via replyTo or basis join
+   * its thread(s); an entry with no replyTo/basis thread falls back to the latest prior
+   * proposal with the same topic.
+   */
+  private roomProposalAssociations(room: BrokerRoom): Map<string, Set<string>> {
+    const byId = new Map(room.entries.map((entry) => [entry.id, entry]));
+    const resolved = new Map<string, Set<string>>();
+    const latestProposalByTopic = new Map<string, string>();
+    for (const entry of room.entries) {
+      if (entry.kind === "proposal") {
+        resolved.set(entry.id, new Set([entry.id]));
+        if (entry.topic) latestProposalByTopic.set(entry.topic, entry.id);
+        continue;
+      }
+      const proposals = new Set<string>();
+      if (entry.replyTo) {
+        const target = byId.get(entry.replyTo);
+        if (target?.kind === "proposal") proposals.add(target.id);
+        for (const proposal of resolved.get(entry.replyTo) ?? []) proposals.add(proposal);
+      }
+      if (entry.kind === "decision" && entry.basis) {
+        for (const basisId of entry.basis) {
+          const target = byId.get(basisId);
+          if (target?.kind === "proposal") proposals.add(target.id);
+          for (const proposal of resolved.get(basisId) ?? []) proposals.add(proposal);
+        }
+      }
+      if (proposals.size === 0 && entry.topic) {
+        const latest = latestProposalByTopic.get(entry.topic);
+        if (latest) proposals.add(latest);
+      }
+      resolved.set(entry.id, proposals);
+    }
+    return resolved;
+  }
+
+  /** Q(P): authors of the entries in the thread(s) of the proposal(s) `entry` belongs to, current ACL >= read. */
+  private proposalParticipantIdentities(room: BrokerRoom, entry: RoomEntry): Set<string> {
+    const set = new Set<string>();
+    const associations = this.roomProposalAssociations(room);
+    const entryProposals = associations.get(entry.id);
+    if (!entryProposals || entryProposals.size === 0) return set;
+    for (const candidate of room.entries) {
+      const candidateProposals = associations.get(candidate.id);
+      if (!candidateProposals) continue;
+      let shares = false;
+      for (const proposal of candidateProposals) {
+        if (entryProposals.has(proposal)) { shares = true; break; }
+      }
+      if (!shares) continue;
+      if (this.roomLevelForIdentities(room, candidate.from.id, candidate.from.name) === null) continue;
+      set.add(candidate.from.id.toLowerCase());
+      if (candidate.from.name) set.add(candidate.from.name.toLowerCase());
+    }
+    return set;
+  }
+
+  private roomEntryExtraTargets(room: BrokerRoom, entry: RoomEntry): Set<string> {
+    if (entry.kind === "proposal" || entry.kind === "decision") return this.roomParticipantIdentities(room);
+    if (entry.kind === "message") return this.proposalParticipantIdentities(room, entry);
+    return new Set();
+  }
+
+  private buildRoomNotice(room: BrokerRoom, entry: RoomEntry): { from: SessionInfo; message: Message } {
+    const ts = Date.now();
+    const author = entry.from.name ?? entry.from.id;
+    const connectedAuthor = [...this.sessions.values()].find((session) =>
+      session.info.id === entry.from.id
+      || (entry.from.name !== undefined && session.info.name?.toLowerCase() === entry.from.name.toLowerCase()));
+    const from: SessionInfo = connectedAuthor
+      ? { ...connectedAuthor.info }
+      : {
+          id: entry.from.id,
+          ...(entry.from.name ? { name: entry.from.name } : {}),
+          cwd: `room:#${room.name}`,
+          model: "room",
+          pid: 0,
+          startedAt: ts,
+          lastActivity: ts,
+        };
+    const detail = entry.kind === "proposal"
+      ? `proposal by ${author}${entry.topic ? ` (topic: ${entry.topic})` : ""}`
+      : entry.kind === "decision"
+        ? `decision by ${author}${entry.topic ? ` (topic: ${entry.topic})` : ""}${entry.basis?.length ? ` (basis: ${entry.basis.join(", ")})` : ""}`
+        : `message from ${author}${entry.topic ? ` (topic: ${entry.topic})` : ""}${entry.replyTo ? ` (replyTo: ${entry.replyTo})` : ""}`;
+    const message: Message = {
+      id: `room-notice:${room.name}:${entry.id}`,
+      timestamp: ts,
+      ...(entry.noWake ? { noWake: true } : {}),
+      content: { text: `[room #${room.name} seq ${entry.seq}] ${detail}: ${entry.text}` },
+      roomNotice: { room: room.name, seq: entry.seq, kind: entry.kind, entryId: entry.id },
+    };
+    return { from, message };
+  }
+
+  private roomNoticesPath(scopeId: string | undefined): string {
+    return join(ROOM_NOTICES_DIR, `${scopeId ? createHash("sha256").update(scopeId).digest("hex") : "default"}.jsonl`);
+  }
+
+  private loadRoomNotices(scopeId: string | undefined): RoomNoticeRecord[] {
+    const path = this.roomNoticesPath(scopeId);
+    if (!existsSync(path)) return [];
+    const now = Date.now();
+    const records: RoomNoticeRecord[] = [];
+    try {
+      for (const line of readFileSync(path, "utf-8").split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          const parsed: unknown = JSON.parse(line);
+          if (isRecord(parsed) && typeof parsed.identity === "string" && typeof parsed.room === "string" && typeof parsed.entryId === "string" && isRecord(parsed.message) && typeof parsed.createdAt === "number") {
+            if (now - parsed.createdAt > ROOM_NOTICE_TTL_MS) continue;
+            records.push(parsed as unknown as RoomNoticeRecord);
+          }
+        } catch {
+          // skip broken line
+        }
+      }
+    } catch {
+      return [];
+    }
+    return records;
+  }
+
+  private saveRoomNotices(scopeId: string | undefined, records: RoomNoticeRecord[]): void {
+    mkdirSync(ROOM_NOTICES_DIR, { recursive: true, mode: INTERCOM_DIR_MODE });
+    const path = this.roomNoticesPath(scopeId);
+    const body = records.length > 0 ? `${records.map((record) => JSON.stringify(record)).join("\n")}\n` : "";
+    writeFileSync(path, body, { mode: INTERCOM_RUNTIME_FILE_MODE });
+    restrictIntercomRuntimeFile(path);
+  }
+
+  private appendRoomNotice(scopeId: string | undefined, record: RoomNoticeRecord): void {
+    const records = this.loadRoomNotices(scopeId).filter((item) => !(item.identity === record.identity && item.entryId === record.entryId));
+    records.push(record);
+    this.saveRoomNotices(scopeId, records);
+  }
+
+  private flushRoomNotices(session: ConnectedSession): void {
+    const records = this.loadRoomNotices(session.scopeId);
+    if (records.length === 0) return;
+    const identities = new Set<string>([session.info.id.toLowerCase()]);
+    if (session.info.name) identities.add(session.info.name.toLowerCase());
+    const matched = records.filter((record) => identities.has(record.identity.toLowerCase()));
+    if (matched.length === 0) return;
+    const delivered = new Set<string>();
+    for (const record of matched) {
+      if (delivered.has(record.message.id)) continue;
+      delivered.add(record.message.id);
+      writeMessage(session.socket, { type: "message", from: record.from, message: { ...record.message, brokerDeliveredAt: Date.now() } });
+    }
+    this.saveRoomNotices(session.scopeId, records.filter((record) => !identities.has(record.identity.toLowerCase())));
+  }
+
+  private fanOutRoomEntry(room: BrokerRoom, entry: RoomEntry): void {
+    const deliveredKeys = new Set<string>();
+    // Only members that advertised rooms-v1 can parse the frame; older clients would die on it.
+    for (const memberKey of room.members) {
+      const member = this.sessions.get(memberKey);
+      if (!member || member.socket.destroyed) continue;
+      if (!member.features?.includes(ROOMS_FEATURE)) continue;
+      writeMessage(member.socket, { type: "room_entry", room: room.name, entry });
+      deliveredKeys.add(memberKey);
+    }
+    const targets = this.roomEntryExtraTargets(room, entry);
+    targets.delete(entry.from.id.toLowerCase());
+    if (entry.from.name) targets.delete(entry.from.name.toLowerCase());
+    if (targets.size === 0) return;
+    const connectedIdentities = new Set<string>();
+    for (const session of this.sessions.values()) {
+      if (!sameScope(session.scopeId, room.scopeId) || session.socket.destroyed) continue;
+      const idLower = session.info.id.toLowerCase();
+      const nameLower = session.info.name?.toLowerCase();
+      connectedIdentities.add(idLower);
+      if (nameLower) connectedIdentities.add(nameLower);
+      if (!targets.has(idLower) && !(nameLower && targets.has(nameLower))) continue;
+      if (deliveredKeys.has(session.key)) continue;
+      if (session.features?.includes(ROOMS_FEATURE)) {
+        writeMessage(session.socket, { type: "room_entry", room: room.name, entry });
+      } else {
+        // A connected participant that does not consume room_entry gets the inbox notice instead.
+        const notice = this.buildRoomNotice(room, entry);
+        writeMessage(session.socket, { type: "message", from: notice.from, message: notice.message });
+      }
+      deliveredKeys.add(session.key);
+    }
+    for (const identity of targets) {
+      if (identity.includes("@fed:") || identity.startsWith("#")) continue;
+      if (connectedIdentities.has(identity)) continue;
+      const notice = this.buildRoomNotice(room, entry);
+      this.appendRoomNotice(room.scopeId, {
+        identity,
+        room: room.name,
+        entryId: entry.id,
+        from: notice.from,
+        message: notice.message,
+        createdAt: Date.now(),
+      });
+    }
+  }
+
+  private forwardRoomEntry(source: BrokerRoom, entry: RoomEntry): void {
+    this.ensureRoomsWithLinksLoaded(source.scopeId);
+    const chain = entry.origin?.chain ?? [source.name];
+    // chain has one entry per room visited: chain.length - 1 forwarding edges so far.
+    if (chain.length - 1 >= MAX_ROOM_HOPS) return;
+    for (const destination of this.rooms.values()) {
+      if (destination === source) continue;
+      if ((destination.scopeId ?? null) !== (source.scopeId ?? null)) continue;
+      const links = destination.links.filter((link) => link.from === source.name);
+      if (links.length === 0) continue;
+      if (chain.includes(destination.name)) continue;
+      if (destination.entries.some((existing) => existing.id === entry.id)) continue;
+      const required: RoomLevel = entry.kind === "message" ? "comment" : entry.kind === "proposal" ? "propose" : "decide";
+      const matching = links.find((link) => {
+        if (roomLevelRank(link.level) < roomLevelRank(required)) return false;
+        if (link.filter?.kinds && !link.filter.kinds.includes(entry.kind)) return false;
+        if (link.filter?.topics && (!entry.topic || !link.filter.topics.includes(entry.topic))) return false;
+        return true;
+      });
+      if (!matching) continue;
+      const forwarded: RoomEntry = {
+        ...entry,
+        seq: destination.nextSeq,
+        room: destination.name,
+        origin: { room: entry.origin?.room ?? source.name, id: entry.origin?.id ?? entry.id, chain: [...chain, destination.name] },
+      };
+      destination.entries.push(forwarded);
+      destination.nextSeq += 1;
+      this.appendRoomEntry(destination, forwarded);
+      this.fanOutRoomEntry(destination, forwarded);
+      this.forwardRoomEntry(destination, forwarded);
+    }
+  }
+
+  private writeRoomAcl(room: BrokerRoom): void {
+    this.ensureRoomDir(room.scopeId);
+    const aclPath = this.roomAclPath(room.scopeId, room.name);
+    writeFileSync(aclPath, `${JSON.stringify(room.acl, null, 2)}\n`, { mode: INTERCOM_RUNTIME_FILE_MODE });
+    restrictIntercomRuntimeFile(aclPath);
+  }
+
+  private appendRoomEntry(room: BrokerRoom, entry: RoomEntry): void {
+    this.ensureRoomDir(room.scopeId);
+    const logPath = this.roomLogPath(room.scopeId, room.name);
+    appendFileSync(logPath, `${JSON.stringify(entry)}\n`, { mode: INTERCOM_RUNTIME_FILE_MODE });
+    restrictIntercomRuntimeFile(logPath);
+  }
+
+  private roomLevelFor(room: BrokerRoom, info: SessionInfo): RoomLevel | null {
+    const candidates = new Set<string>([info.id.toLowerCase()]);
+    if (info.name) candidates.add(info.name.toLowerCase());
+    let best: RoomLevel | null = null;
+    for (const entry of room.acl) {
+      if (candidates.has(entry.participant.toLowerCase())) {
+        if (best === null || roomLevelRank(entry.level) > roomLevelRank(best)) best = entry.level;
+      }
+    }
+    return best;
+  }
+
+  private roomActorLevel(room: BrokerRoom, participant: string): RoomLevel | null {
+    const entry = room.acl.find((item) => item.participant.toLowerCase() === participant.toLowerCase());
+    return entry ? entry.level : null;
+  }
+
+  private handleRoomRequest(socket: net.Socket, currentKey: string, clientMessage: ClientMessage): void {
+    const fail = (requestId: string, room: string | undefined, code: string, reason: string) => {
+      writeMessage(socket, { type: "room_error", requestId, ...(room !== undefined ? { room } : {}), code, reason });
+    };
+    const ack = (requestId: string, room: string, ok: boolean, extra: { code?: string; reason?: string; seq?: number; entry?: RoomEntry } = {}) => {
+      writeMessage(socket, { type: "room_ack", requestId, room, ok, ...extra });
+    };
+    const session = this.sessions.get(currentKey);
+    if (!session || session.socket !== socket) {
+      return;
+    }
+    const scopeId = session.scopeId;
+
+    switch (clientMessage.type) {
+      case "room_join": {
+        const { requestId, room: roomName } = clientMessage;
+        if (typeof requestId !== "string" || !isRoomName(roomName)) {
+          fail(typeof requestId === "string" ? requestId : "", undefined, "E_ROOM_INVALID", "room_join needs a requestId and a valid room name");
+          return;
+        }
+        let room = this.loadRoom(scopeId, roomName);
+        if (!room) {
+          // First join creates the room; the creator is its admin.
+          room = {
+            name: roomName,
+            ...(scopeId ? { scopeId } : {}),
+            entries: [],
+            nextSeq: 1,
+            acl: [{ participant: session.info.id, level: "admin" }],
+            links: [],
+            members: new Set(),
+          };
+          this.rooms.set(this.roomKey(scopeId, roomName), room);
+          this.ensureRoomDir(scopeId);
+          this.writeRoomAcl(room);
+          writeFileSync(this.roomLogPath(scopeId, roomName), "", { mode: INTERCOM_RUNTIME_FILE_MODE });
+        } else if (!this.roomLevelFor(room, session.info)) {
+          ack(requestId, roomName, false, { code: "E_ROOM_FORBIDDEN", reason: `Room "${roomName}" is not granted to ${session.info.id}` });
+          return;
+        }
+        room.members.add(currentKey);
+        ack(requestId, roomName, true, { seq: room.nextSeq - 1 });
+        return;
+      }
+
+      case "room_leave": {
+        const { requestId, room: roomName } = clientMessage;
+        if (typeof requestId !== "string" || !isRoomName(roomName)) {
+          fail(typeof requestId === "string" ? requestId : "", undefined, "E_ROOM_INVALID", "room_leave needs a requestId and a valid room name");
+          return;
+        }
+        const room = this.loadRoom(scopeId, roomName);
+        room?.members.delete(currentKey);
+        ack(requestId, roomName, true);
+        return;
+      }
+
+      case "room_post": {
+        const { requestId, room: roomName, entry: input } = clientMessage;
+        if (typeof requestId !== "string" || !isRoomName(roomName) || !isRecord(input)) {
+          fail(typeof requestId === "string" ? requestId : "", undefined, "E_ROOM_INVALID", "room_post needs a requestId, a room and an entry");
+          return;
+        }
+        const room = this.loadRoom(scopeId, roomName);
+        if (!room) {
+          ack(requestId, roomName, false, { code: "E_ROOM_NOT_FOUND", reason: `Room "${roomName}" does not exist; join it first` });
+          return;
+        }
+        const entryId = input.entryId;
+        const kind = input.kind;
+        const text = input.text;
+        if (
+          typeof entryId !== "string" || entryId.length === 0 || entryId.length > 128
+          || (kind !== "message" && kind !== "proposal" && kind !== "decision")
+          || typeof text !== "string" || text.trim().length === 0
+        ) {
+          ack(requestId, roomName, false, { code: "E_ROOM_INVALID", reason: "room_post needs entryId, kind (message|proposal|decision) and non-empty text" });
+          return;
+        }
+        for (const field of ["replyTo", "topic", "supersedes", "onBehalfOf"] as const) {
+          const value = input[field];
+          if (value !== undefined && typeof value !== "string") {
+            ack(requestId, roomName, false, { code: "E_ROOM_INVALID", reason: `${field} must be a string` });
+            return;
+          }
+        }
+        if (input.basis !== undefined && (!Array.isArray(input.basis) || !input.basis.every((item) => typeof item === "string"))) {
+          ack(requestId, roomName, false, { code: "E_ROOM_INVALID", reason: "basis must be an array of entry ids" });
+          return;
+        }
+        if (input.attachments !== undefined && !Array.isArray(input.attachments)) {
+          ack(requestId, roomName, false, { code: "E_ROOM_INVALID", reason: "attachments must be an array" });
+          return;
+        }
+        const via = validateRoomVia(input.via);
+        if (via === null) {
+          ack(requestId, roomName, false, { code: "E_ROOM_INVALID", reason: "via must be { device?, label? } with 1-120 char strings and at least one field" });
+          return;
+        }
+        let actorId: string;
+        let actorName: string | undefined;
+        if (typeof input.onBehalfOf === "string") {
+          // A gateway relays a federated post; only an admin may speak for someone else.
+          const requesterLevel = this.roomLevelFor(room, session.info);
+          if (requesterLevel !== "admin") {
+            ack(requestId, roomName, false, { code: "E_ROOM_FORBIDDEN", reason: "onBehalfOf requires an admin session" });
+            return;
+          }
+          actorId = input.onBehalfOf;
+          actorName = undefined;
+        } else {
+          actorId = session.info.id;
+          actorName = session.info.name;
+        }
+        const actorLevel = typeof input.onBehalfOf === "string"
+          ? this.roomActorLevel(room, actorId)
+          : this.roomLevelFor(room, session.info);
+        // ACL first: an idempotent replay must never hand an entry to someone the room
+        // does not grant, which would leak its text through a known entryId.
+        if (actorLevel === null) {
+          ack(requestId, roomName, false, {
+            code: "E_ROOM_FORBIDDEN",
+            reason: `Room "${roomName}" is not granted to ${actorId}`,
+          });
+          return;
+        }
+        const existing = room.entries.find((entry) => entry.id === entryId);
+        if (existing) {
+          if (existing.from.id === actorId) {
+            ack(requestId, roomName, true, { seq: existing.seq, entry: existing });
+          } else {
+            ack(requestId, roomName, false, { code: "E_ROOM_DUPLICATE", reason: `entryId "${entryId}" is already used by another participant` });
+          }
+          return;
+        }
+        const required: RoomLevel = kind === "message" ? "comment" : kind === "proposal" ? "propose" : "decide";
+        if (roomLevelRank(actorLevel) < roomLevelRank(required)) {
+          ack(requestId, roomName, false, {
+            code: "E_ROOM_FORBIDDEN",
+            reason: `Room "${roomName}" needs level "${required}" to post a ${kind}; ${actorId} has ${actorLevel}`,
+          });
+          return;
+        }
+        if (typeof input.replyTo === "string" && !room.entries.some((entry) => entry.id === input.replyTo)) {
+          ack(requestId, roomName, false, { code: "E_ROOM_REF", reason: "replyTo must name an entry in this room" });
+          return;
+        }
+        if (typeof input.supersedes === "string" && !room.entries.some((entry) => entry.id === input.supersedes && entry.kind === "decision")) {
+          ack(requestId, roomName, false, { code: "E_ROOM_REF", reason: "supersedes must name a decision in this room" });
+          return;
+        }
+        if (Array.isArray(input.basis)) {
+          const missing = input.basis.find((id) => !room.entries.some((entry) => entry.id === id));
+          if (missing !== undefined) {
+            ack(requestId, roomName, false, { code: "E_ROOM_REF", reason: `basis entry "${missing}" is not in this room` });
+            return;
+          }
+        }
+        const entry: RoomEntry = {
+          seq: room.nextSeq,
+          id: entryId,
+          room: roomName,
+          kind,
+          from: { id: actorId, ...(actorName ? { name: actorName } : {}) },
+          ts: Date.now(),
+          text,
+          ...(typeof input.replyTo === "string" ? { replyTo: input.replyTo } : {}),
+          ...(typeof input.topic === "string" ? { topic: input.topic } : {}),
+          ...(Array.isArray(input.basis) ? { basis: [...input.basis] as string[] } : {}),
+          ...(typeof input.supersedes === "string" ? { supersedes: input.supersedes } : {}),
+          ...(Array.isArray(input.attachments) ? { attachments: input.attachments as RoomEntry["attachments"] } : {}),
+          ...(via !== undefined ? { via } : {}),
+          ...(input.noWake === true ? { noWake: true } : {}),
+        };
+        room.entries.push(entry);
+        room.nextSeq += 1;
+        this.appendRoomEntry(room, entry);
+        this.fanOutRoomEntry(room, entry);
+        this.forwardRoomEntry(room, entry);
+        ack(requestId, roomName, true, { seq: entry.seq, entry });
+        return;
+      }
+
+      case "room_read": {
+        const { requestId, room: roomName } = clientMessage;
+        if (typeof requestId !== "string" || !isRoomName(roomName)) {
+          fail(typeof requestId === "string" ? requestId : "", undefined, "E_ROOM_INVALID", "room_read needs a requestId and a valid room name");
+          return;
+        }
+        const room = this.loadRoom(scopeId, roomName);
+        if (!room) {
+          fail(requestId, roomName, "E_ROOM_NOT_FOUND", `Room "${roomName}" does not exist`);
+          return;
+        }
+        if (!this.roomLevelFor(room, session.info)) {
+          fail(requestId, roomName, "E_ROOM_FORBIDDEN", `Room "${roomName}" is not granted to ${session.info.id}`);
+          return;
+        }
+        if (clientMessage.since !== undefined && (!Number.isSafeInteger(clientMessage.since) || clientMessage.since < 0)) {
+          fail(requestId, roomName, "E_ROOM_INVALID", "since must be a non-negative integer");
+          return;
+        }
+        if (clientMessage.limit !== undefined && (!Number.isSafeInteger(clientMessage.limit) || clientMessage.limit <= 0)) {
+          fail(requestId, roomName, "E_ROOM_INVALID", "limit must be a positive integer");
+          return;
+        }
+        const since = clientMessage.since ?? 0;
+        const limit = Math.min(clientMessage.limit ?? 50, 200);
+        const entries = room.entries.filter((entry) => entry.seq > since).slice(0, limit);
+        writeMessage(socket, { type: "room_entries", requestId, room: roomName, entries, nextSeq: room.nextSeq - 1 });
+        return;
+      }
+
+      case "room_list": {
+        const requestId = clientMessage.requestId;
+        if (typeof requestId !== "string") {
+          fail(typeof requestId === "string" ? requestId : "", undefined, "E_ROOM_INVALID", "room_list needs a requestId");
+          return;
+        }
+        const names = new Set<string>();
+        for (const key of this.rooms.keys()) {
+          try {
+            const [scope, name] = JSON.parse(key) as [string | null, string];
+            if ((scope ?? null) === (scopeId ?? null)) names.add(name);
+          } catch {
+            // ignore an unreadable key
+          }
+        }
+        const dir = this.roomDir(scopeId);
+        if (existsSync(dir)) {
+          let files: string[] = [];
+          try {
+            files = readdirSync(dir);
+          } catch {
+            files = [];
+          }
+          for (const file of files) {
+            try {
+              if (file.endsWith(".acl.json")) names.add(decodeURIComponent(file.slice(0, -".acl.json".length)));
+              else if (file.endsWith(".jsonl")) names.add(decodeURIComponent(file.slice(0, -".jsonl".length)));
+            } catch {
+              // an undecodable file name is not a room
+            }
+          }
+        }
+        const rooms: RoomInfo[] = [];
+        for (const name of names) {
+          const room = this.loadRoom(scopeId, name);
+          if (!room || !this.roomLevelFor(room, session.info)) continue;
+          rooms.push({ room: name, members: room.members.size, lastSeq: room.nextSeq - 1 });
+        }
+        rooms.sort((a, b) => a.room.localeCompare(b.room));
+        writeMessage(socket, { type: "room_list_result", requestId, rooms });
+        return;
+      }
+
+      case "room_acl": {
+        const { requestId, room: roomName, action } = clientMessage;
+        if (typeof requestId !== "string" || !isRoomName(roomName) || (action !== "list" && action !== "grant" && action !== "revoke")) {
+          fail(typeof requestId === "string" ? requestId : "", undefined, "E_ROOM_INVALID", "room_acl needs requestId, room and action list|grant|revoke");
+          return;
+        }
+        const room = this.loadRoom(scopeId, roomName);
+        if (!room) {
+          fail(requestId, roomName, "E_ROOM_NOT_FOUND", `Room "${roomName}" does not exist`);
+          return;
+        }
+        const level = this.roomLevelFor(room, session.info);
+        if (level !== "admin") {
+          fail(requestId, roomName, "E_ROOM_FORBIDDEN", `Room "${roomName}" ACL needs admin; ${session.info.id} has ${level ?? "none"}`);
+          return;
+        }
+        if (action === "list") {
+          writeMessage(socket, { type: "room_acl_result", requestId, room: roomName, acl: room.acl });
+          return;
+        }
+        const participant = clientMessage.participant;
+        if (typeof participant !== "string" || participant.trim().length === 0) {
+          fail(requestId, roomName, "E_ROOM_INVALID", `${action} needs a participant`);
+          return;
+        }
+        const key = participant.trim();
+        if (action === "grant") {
+          const grantLevel = clientMessage.level;
+          if (!isRoomLevel(grantLevel)) {
+            fail(requestId, roomName, "E_ROOM_INVALID", "grant needs a level: read|comment|propose|decide|admin");
+            return;
+          }
+          const others = room.acl.filter((item) => item.participant.toLowerCase() !== key.toLowerCase());
+          const current = room.acl.find((item) => item.participant.toLowerCase() === key.toLowerCase());
+          if (current?.level === "admin" && grantLevel !== "admin" && !others.some((item) => item.level === "admin")) {
+            fail(requestId, roomName, "E_ROOM_LAST_ADMIN", "cannot demote the last admin of the room; grant admin to someone else first");
+            return;
+          }
+          others.push({ participant: key, level: grantLevel });
+          room.acl = others;
+        } else {
+          const before = room.acl;
+          const remaining = before.filter((item) => item.participant.toLowerCase() !== key.toLowerCase());
+          if (remaining.length !== before.length) {
+            if (!remaining.some((item) => item.level === "admin")) {
+              fail(requestId, roomName, "E_ROOM_LAST_ADMIN", "cannot revoke the last admin of the room");
+              return;
+            }
+            room.acl = remaining;
+          }
+        }
+        this.writeRoomAcl(room);
+        writeMessage(socket, { type: "room_acl_result", requestId, room: roomName, acl: room.acl });
+        return;
+      }
+
+      case "room_links": {
+        const { requestId, room: roomName, action } = clientMessage;
+        if (typeof requestId !== "string" || !isRoomName(roomName) || (action !== "list" && action !== "set" && action !== "remove")) {
+          fail(typeof requestId === "string" ? requestId : "", undefined, "E_ROOM_INVALID", "room_links needs requestId, room and action list|set|remove");
+          return;
+        }
+        const room = this.loadRoom(scopeId, roomName);
+        if (!room) {
+          fail(requestId, roomName, "E_ROOM_NOT_FOUND", `Room "${roomName}" does not exist`);
+          return;
+        }
+        if (this.roomLevelFor(room, session.info) !== "admin") {
+          fail(requestId, roomName, "E_ROOM_FORBIDDEN", `Room "${roomName}" links need admin; ${session.info.id} has ${this.roomLevelFor(room, session.info) ?? "none"}`);
+          return;
+        }
+        if (action === "list") {
+          writeMessage(socket, { type: "room_links_result", requestId, room: roomName, links: room.links });
+          return;
+        }
+        const from = clientMessage.from;
+        if (!isRoomName(from)) {
+          fail(requestId, roomName, "E_ROOM_INVALID", `${action} needs a valid source room name`);
+          return;
+        }
+        if (from === roomName) {
+          fail(requestId, roomName, "E_ROOM_INVALID", "a room cannot be linked to itself");
+          return;
+        }
+        if (action === "remove") {
+          room.links = room.links.filter((link) => link.from !== from);
+          this.writeRoomLinks(room);
+          writeMessage(socket, { type: "room_links_result", requestId, room: roomName, links: room.links });
+          return;
+        }
+        const level = clientMessage.level;
+        if (!isRoomLevel(level) || roomLevelRank(level) < roomLevelRank("comment")) {
+          fail(requestId, roomName, "E_ROOM_INVALID", "set needs a level comment|propose|decide|admin (read forwards nothing)");
+          return;
+        }
+        const filter = validateRoomLinkFilter(clientMessage.filter);
+        if (filter === null) {
+          fail(requestId, roomName, "E_ROOM_INVALID", "filter must be { kinds?: message|proposal|decision[], topics?: string[] }");
+          return;
+        }
+        const link: RoomLink = { from, level, ...(filter !== undefined ? { filter } : {}) };
+        room.links = room.links.filter((item) => item.from !== from);
+        room.links.push(link);
+        this.writeRoomLinks(room);
+        writeMessage(socket, { type: "room_links_result", requestId, room: roomName, links: room.links });
+        return;
+      }
     }
   }
 

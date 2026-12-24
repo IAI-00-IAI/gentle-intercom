@@ -76,6 +76,75 @@ que lo haga al empezar sus turnos). Dirige a una sesión por su **nombre complet
 del roster** (incluye la descripción, p. ej. `/LABY: Laboratorio`) o por id de
 sesión; el alias corto no basta.
 
+## 2b. Salas (multiagente, persistentes)
+
+```ts
+intercom({ action: "room", op: "list" })
+intercom({ action: "room", op: "join", room: "design" })             // la crea contigo como admin
+intercom({ action: "room", op: "grant", room: "design", participant: "worker", level: "comment" })
+intercom({ action: "room", op: "post", room: "design", message: "Propongo A porque…" })
+intercom({ action: "room", op: "propose", room: "design", topic: "codec", message: "usar A" })
+intercom({ action: "room", op: "decide", room: "design", topic: "codec", message: "adoptamos A", replyTo: "<id propuesta>", basis: ["<id argumento>"] })
+intercom({ action: "room", op: "read", room: "design", since: 0 })
+```
+
+Atribución en las entradas: `gentle-intercom room post design --text "…" --via-device movil-ricardo --via-label Ricardo`
+(entrada `via: {device, label}`; omitida en consola).
+
+MCP (`intercom_room`): `{ "op": "join", "room": "design" }`, `{ "op": "post", "room": "design", "message": "…" }`,
+`{ "op": "read", "room": "design", "since": 0 }`. CLI: `gentle-intercom room join design`,
+`gentle-intercom room post design --text "…"`, `gentle-intercom room read design --since 0`.
+
+Sala federada: pasa `host: "<gatewaySessionId>@fed:<fingerprint>"` (p. ej. `human@fed:6f6285b6`) en
+`join`/`post`/`propose`/`decide`/`read`. Host caído: una sala nueva falla (`room_host_offline`); un
+post a una sala existente se encola (`queued: true`) y se avisa al operador — `room outbox` lo lista,
+`room flush` reintenta.
+
+Para daemons/hosts que usan la CLI: ver [rooms-cli-contract_es-ES.md](rooms-cli-contract_es-ES.md).
+
+Fan-out: propuestas y decisiones llegan a todos los participantes de la sala; los mensajes de un hilo de propuesta a los participantes de la propuesta (replyTo/basis/topic); los clientes conectados con `rooms-v1` reciben `room_entry` y los offline un aviso inbox (`room-notice:<room>:<entryId>`, se lee con `inbox`/`intercom_pending`/`room read`).
+
+`room acl` y `room grant` resuelven cada participante contra el roster vivo (`resolved: {status, name?, sessionId?}` en JSON; texto tipo `(connected as "bob")`) y `grant` añade un `warning` no bloqueante si ningún participante conectado casa.
+
+### Salas como interlocutoras y overlay
+
+```ts
+intercom({ action: "room", op: "link", room: "destino", sourceRoom: "origen", level: "decide", kinds: ["decision"], topics: ["codec"] })
+intercom({ action: "room", op: "links", room: "destino" })
+intercom({ action: "room", op: "unlink", room: "destino", sourceRoom: "origen" })
+```
+
+Las entradas reenviadas conservan su id (dedupe), llevan `origin` y paran tras 4 saltos. CLI:
+`gentle-intercom room link destino --source-room origen --level decide`. En la TUI, `/gi-rooms`
+abre el overlay de salas: `n` en la lista une o crea una sala (el primer join la crea, creador
+admin); Enter abre la sala seleccionada; texto plano publica un mensaje, `p: tema | texto`
+propone, `d: tema | texto` adopta una decisión y `leave` sale de la sala; como admin de la sala,
+`g: participante nivel` concede, `x: participante` revoca y `acl` muestra u oculta el panel de ACL.
+Todas las ops `room` de la CLI aceptan `--name <operador>` (por defecto `human`).
+
+```
+╭──────────────────────────────────────────────────────────────────────────────────────╮
+│ Rooms                                                                                │
+│ ↑/↓ select • Enter open • Esc close                                                  │
+├──────────────────────────────────────────────────────────────────────────────────────┤
+│ > #design (3 members, last seq 4)                                                    │
+│   #ops (1 member, last seq 0)                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+
+╭──────────────────────────────────────────────────────────────────────────────────────╮
+│ #design                                                                              │
+│ ↑/↓ scroll • Esc back • Enter send • p: topic | text proposes • d: decides           │
+├──────────────────────────────────────────────────────────────────────────────────────┤
+│ #1 [message] alice: propongo partir el codec en dos capas                            │
+│ #2 [proposal] bob (topic: codec): usar framing v1 con sobre JSON                     │
+│ #3 [message] carol (via #ops): en ops ya lo usamos así                               │
+│ #4 [decision] alice (topic: codec; replyTo: p1; basis: m1,p1): adoptamos el sobre    │
+│ JSON                                                                                 │
+├──────────────────────────────────────────────────────────────────────────────────────┤
+│ > p: codec | adoptamos el sobre JSON                                                 │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+```
+
 ## 3. Desde la shell (CLI)
 
 ```bash

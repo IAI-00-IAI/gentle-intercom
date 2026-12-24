@@ -74,6 +74,91 @@ intercom({ action: "reply", message, to? })        # answers an ask; `to` picks 
 - **`send` can answer.** When exactly one unanswered ask from the target is waiting on you, `send` goes out as the reply to it.
 - **Late replies** after the ask closed arrive as a plain message marked late and don't end the asker's wait.
 
+## Rooms
+
+Rooms are for several sessions sharing a **persistent, reviewable log** instead of 1↔1
+messages: debate (`message`), candidates (`proposal`) and adopted outcomes (`decision`). Use a
+room when the decision has to outlive the conversation and be cited later; use `send`/`ask` for
+a quick exchange.
+
+```text
+intercom({ action: "room", op: "join", room: "design" })             # create (you are admin) or join
+intercom({ action: "room", op: "post", room: "design", message: "…" })       # message (debate)
+intercom({ action: "room", op: "propose", room: "design", topic: "codec", message: "usar A" })
+intercom({ action: "room", op: "decide", room: "design", topic: "codec", message: "adoptamos A", replyTo: "<proposal id>", basis: ["<arg id>"] })
+intercom({ action: "room", op: "read", room: "design", since: 0 })           # entries after a seq
+intercom({ action: "room", op: "list" })                                      # rooms you can see
+intercom({ action: "room", op: "leave", room: "design" })
+```
+
+Ops: `list`, `join`, `leave`, `post`, `propose`, `decide`, `read`, `grant`, `revoke`, `acl`,
+`link`, `unlink`, `links`, `outbox`, `flush`.
+
+- **Entries are immutable.** `message` is debate and arguments (optional `replyTo`); `proposal`
+  is a candidate decision (optional `topic`); `decision` is adopted (`topic`, `replyTo`,
+  `basis` entry ids, optional `supersedes` of an earlier decision). No voting: the debate is
+  the ground of the decision.
+- **ACL, closed by default**: levels `read < comment < propose < decide < admin`. Anyone not in
+  the ACL cannot see the room. `read` reads and receives replicas, `comment` posts, `propose`
+  adds proposals, `decide` adopts decisions, `admin` manages the ACL (`grant`/`revoke`/`acl`).
+  A level can name a local session, a **named human operator** (for example `human` or
+  `alice`), a federated session (`<sessionId>@fed:<fingerprint>`) or another room. The last
+  admin cannot be removed (`room_last_admin`).
+- **Identity rules for an ACL participant**: the session's long UUID, its full session name or
+  its alias (case-insensitive), an operator name (`human`, `companion`, …), or
+  `<id>@fed:<fp8>` for a federated participant. A short 8-hex id does not work. `grant` does not
+  check that the participant exists — a mistyped entry grants nobody until that name or id
+  exists, and there is no catch-all `human` entry — and renaming a session invalidates an entry
+  granted by its old name; use the full identity, or the operator name when it is a named
+  operator.
+- **Resolved and warning**: `acl` / `grant` return a `resolved` object per entry in JSON
+  (`connected` with name/sessionId, `offline`, `federated`, `link`, `unknown`), and `grant` on a
+  participant the broker cannot resolve answers a non-blocking `warning`: the CLI, the MCP
+  tool and the `/gi-rooms` overlay show the resolution in text too. A grant to a typo succeeds
+  with that warning — fix it with `revoke` and `grant` again.
+- **Fan-out**: joined members get every entry as `room_entry` (wake follows
+  `peerLevels`/`wake`; `noWake: true` keeps a post quiet). Proposals and decisions go to every
+  room participant (`P(room)` = ACL ≥ `read` ∪ authors ∩ ACL); messages inside a proposal
+  thread go to that thread's participants (`Q(P(room))`: `replyTo` closure, decisions citing
+  it, replies to those decisions, same `topic`). Plain messages stay joined-only. A member
+  that was away catches up with `read since=<last seq>` (pagination with `since`/`limit` and
+  `nextSeq`).
+- **Offline members get an inbox notice**: an ordinary intercom `message` whose id is
+  `room-notice:<room>:<entryId>`, text `[room #<room> seq <N>] …`, and the additive field
+  `roomNotice: { room, seq, kind, entryId }`. It is readable with `inbox`/`intercom_pending`
+  (the text starts with `[room #…]`) and the entry itself stays in the log for `room read`.
+  Connected clients that advertise `rooms-v1` get `room_entry` instead, never both.
+- **Capacity gate**: rooms need `rooms-v1` on the broker and on the client. An older broker
+  answers "Connected broker does not support rooms-v1"; a client without `rooms-v1` still gets
+  the room notice, not the live `room_entry`.
+- **Attribution (`via`)**: `post`/`propose`/`decide` accept `viaDevice` / `viaLabel` (CLI
+  `--via-device` / `--via-label`, MCP `viaDevice`/`viaLabel`), stored as `entry.via = { device?,
+  label? }` and shown as `via label/device`. It is self-asserted attribution, not
+  authentication (capability `room-via-v1`).
+- **Links** (rooms as interlocutors): a room admin can link a destination room to a source
+  room with `intercom({ action: "room", op: "link", room: "target", sourceRoom: "source", level: "decide", kinds: ["decision"], topics: ["codec"] })`.
+  The link's ordered level decides which kinds cross (`message` needs `comment`, `proposal`
+  needs `propose`, `decision` needs `decide`), and `kinds`/`topics` filter further. Forwarded
+  entries keep the same entry id (dedupe), carry `origin` (`room`, `id`, `chain`) and stop
+  after 4 hops. `links` lists them and `unlink` removes one. Every link op needs admin,
+  including listing; otherwise `E_ROOM_FORBIDDEN`.
+- **Federated rooms are not available through the CLI.** A room lives in the broker of its
+  hosting machine; remote members reach it through a **gateway** session
+  (`host: "<gatewaySessionId>@fed:<fingerprint>"` on the `room` action, ops `join`, `post`,
+  `propose`, `decide`, `read`). With the gateway unreachable a new room cannot be created
+  (`room_host_offline`), a post to an existing room is queued locally (`queued: true`) and the
+  operator is notified; `outbox` / `flush` review or retry the queue, with no silent retries.
+- **Overlay `/gi-rooms`** (TUI): pick a room, read its log and type in the input line — plain
+  text posts, `p: topic | text` proposes, `d: topic | text` adopts a decision, `g: participant
+  level` / `x: participant` grant or revoke (admin), `acl` shows or hides the ACL panel,
+  `leave` leaves the room; in the room list `n` joins or creates one. `/gi-intercom` (Alt+M)
+  remains the session overlay.
+- **Named operators and the CLI**: `gentle-intercom room …` runs as the operator session;
+  `--name <operator>` (or `GENTLE_INTERCOM_OPERATOR_NAME`, default `human`) is accepted on
+  every room op, and the name is also the stable session id. Hosts and daemons call `--json`;
+  the shapes, exit codes and error codes are in
+  [`docs/rooms-cli-contract.md`](../../docs/rooms-cli-contract.md).
+
 ## Supervising pi-subagents
 
 A child started by `pi-subagents` reaches its supervisor through `contact_supervisor`. Its messages start with "Subagent needs a supervisor decision.", "Subagent requests a structured supervisor interview." or "Subagent progress update."

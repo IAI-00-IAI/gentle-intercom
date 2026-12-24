@@ -148,3 +148,24 @@ test("ask control messages are validated and ask_deferred reaches subscribers", 
     /Invalid ask_deferred/,
   );
 });
+
+test("roomLinks does not write room_links to a broker without room-links-v1", async () => {
+  const client = new IntercomClient();
+  (client as any)._sessionId = "session-1";
+  (client as any)._features = new Set(["rooms-v1"]);
+  let writes = 0;
+  (client as any).socket = {
+    destroyed: false,
+    writableEnded: false,
+    writable: true,
+    writableLength: 0,
+    write() {
+      writes += 1;
+      return true;
+    },
+  };
+  const reply = await client.roomLinks("design", "list");
+  assert.equal(reply.kind, "error");
+  assert.equal(reply.kind === "error" && reply.code, "E_ROOM_LINKS_UNSUPPORTED");
+  assert.equal(writes, 0, "an unknown room_links frame would make an older broker drop the socket");
+});

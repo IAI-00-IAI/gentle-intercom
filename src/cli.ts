@@ -19,9 +19,12 @@
  *   ssh myserver 'npx --yes tsx ~/.pi/agent/npm/node_modules/pi-intercom/cli.ts list'
  */
 
+import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { getIntercomDirPath } from "./broker/paths.ts";
-import { IntercomClient } from "./broker/client.ts";
+import { IntercomClient, type RoomReply } from "./broker/client.ts";
+import { buildRoomEnvelope, listOutbox, removeOutbox } from "./rooms-federation.ts";
+import { resolveRoomAcl, roomAclAnnotation, roomAclGrantWarning, type RoomAclResolved } from "./rooms-acl.ts";
 import { loadConfig } from "./config.ts";
 import {
   parseRelayEnvelope,
@@ -42,13 +45,24 @@ import {
   type FederatedSession,
   type FederatedTarget,
 } from "./federated-transport.ts";
-import type { CrossMachineProvenance, Message, SessionInfo, SessionRegistration } from "./types.ts";
+import type { CrossMachineProvenance, Message, RoomPostInput, SessionInfo, SessionRegistration } from "./types.ts";
 
 export const CLI_USAGE = `usage: gentle-intercom <list|send|ask> [--to <name|session-id>] [--text <message>]
                         [--timeout-ms <n>] [--no-wake] [--name <session-name>] [--json]
-       gentle-intercom inbox [--wait-ms <n>] [--json]
-       gentle-intercom tail [--seconds <n>] [--json]
-       gentle-intercom reply --to <name|session-id> --id <message-id> --text <message> [--json]`;
+       gentle-intercom inbox [--wait-ms <n>] [--name <operator>] [--json]
+       gentle-intercom tail [--seconds <n>] [--name <operator>] [--json]
+       gentle-intercom reply --to <name|session-id> --id <message-id> --text <message> [--name <operator>] [--json]
+                        operator commands (inbox, tail, reply, room) default to "human"
+                        (GENTLE_INTERCOM_OPERATOR_NAME overrides)
+       gentle-intercom room <op> ... [--name <operator>] [--json]
+                        ops: list | join <room> | leave <room> | post <room> --text <m>
+                             propose <room> --topic <t> --text <m> | decide <room> --text <m> [--topic <t>] [--reply-to <id>] [--basis <ids>] [--supersedes <id>]
+                             read <room> [--since <seq>] [--limit <n>] | acl <room>
+                             grant <room> --participant <p> --level <l> | revoke <room> --participant <p>
+                             links <room> | link <room> --source-room <from> --level <l> [--kinds a,b] [--topics x,y] | unlink <room> --source-room <from>
+                             outbox [<room>] | flush [<room>]
+                        --name is valid on every room op (default "human")
+                        post/propose/decide accept [--via-device <d>] [--via-label <l>] (entry attribution)`;
 
 /**
  * How long the CLI waits for a reply, before giving up.
@@ -64,8 +78,30 @@ export const CLI_USAGE = `usage: gentle-intercom <list|send|ask> [--to <name|ses
  */
 export const DEFAULT_CLI_ASK_TIMEOUT_MS = 120_000;
 
+/** The operator's default name; it is also the operator's stable session id. */
+export const DEFAULT_OPERATOR_NAME = "human";
+/** Overrides the operator name when `--name` is not given. */
+export const OPERATOR_NAME_ENV = "GENTLE_INTERCOM_OPERATOR_NAME";
+/** Letters, digits, dot, underscore and hyphen: one token, usable as `--to`. */
+const OPERATOR_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
 export interface CliOptions {
-  command: "list" | "send" | "ask" | "relay" | "inbox" | "tail" | "reply";
+  command: "list" | "send" | "ask" | "relay" | "inbox" | "tail" | "reply" | "room";
+  roomOp: string | null;
+  room: string | null;
+  topic: string | null;
+  replyToEntry: string | null;
+  supersedesEntry: string | null;
+  basis: string[] | null;
+  since: number | null;
+  roomLimit: number | null;
+  participant: string | null;
+  level: string | null;
+  sourceRoom: string | null;
+  viaDevice: string | null;
+  viaLabel: string | null;
+  linkKinds: string[] | null;
+  linkTopics: string[] | null;
   to: string | null;
   text: string | null;
   envelopeStdin: boolean;
@@ -96,11 +132,26 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     waitMs: 500,
     seconds: null,
     id: null,
+    roomOp: null,
+    room: null,
+    topic: null,
+    replyToEntry: null,
+    supersedesEntry: null,
+    basis: null,
+    since: null,
+    roomLimit: null,
+    participant: null,
+    level: null,
+    sourceRoom: null,
+    viaDevice: null,
+    viaLabel: null,
+    linkKinds: null,
+    linkTopics: null,
   };
 
   const [command, ...rest] = argv;
   if (command !== "list" && command !== "send" && command !== "ask" && command !== "relay"
-    && command !== "inbox" && command !== "tail" && command !== "reply") {
+    && command !== "inbox" && command !== "tail" && command !== "reply" && command !== "room") {
     throw new CliUsageError(`unknown command: ${String(command)}\n${CLI_USAGE}`);
   }
   opts.command = command;
@@ -112,9 +163,28 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     throw new CliUsageError(`relay requires only --envelope-stdin (and optional --json)\n${CLI_USAGE}`);
   }
 
+  let restArgs: readonly string[] = rest;
+  if (command === "room") {
+    const roomOp = rest[0];
+    if (typeof roomOp !== "string" || !["list", "join", "leave", "post", "propose", "decide", "read", "grant", "revoke", "acl", "link", "unlink", "links", "outbox", "flush"].includes(roomOp)) {
+      throw new CliUsageError(`room needs an op: list|join|leave|post|propose|decide|read|grant|revoke|acl|link|unlink|links|outbox|flush\n${CLI_USAGE}`);
+    }
+    opts.roomOp = roomOp;
+    let index = 1;
+    if (roomOp !== "list" && roomOp !== "outbox" && roomOp !== "flush") {
+      const roomName = rest[index];
+      if (typeof roomName !== "string" || roomName.startsWith("--")) {
+        throw new CliUsageError(`room ${roomOp} needs a room name\n${CLI_USAGE}`);
+      }
+      opts.room = roomName;
+      index = 2;
+    }
+    restArgs = rest.slice(index);
+  }
+
   let nameExplicit = false;
-  for (let i = 0; i < rest.length; i++) {
-    const arg = rest[i];
+  for (let i = 0; i < restArgs.length; i++) {
+    const arg = restArgs[i];
     if (arg === "--json") {
       opts.json = true;
       continue;
@@ -127,7 +197,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       opts.noWake = true;
       continue;
     }
-    const value = rest[i + 1];
+    const value = restArgs[i + 1];
     if (value === undefined) {
       throw new CliUsageError(`missing value for ${arg}\n${CLI_USAGE}`);
     }
@@ -158,6 +228,36 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         throw new CliUsageError(`invalid --timeout-ms value: ${value}`);
       }
       opts.timeoutMs = parsed;
+    } else if (arg === "--topic") {
+      opts.topic = value;
+    } else if (arg === "--reply-to") {
+      opts.replyToEntry = value;
+    } else if (arg === "--supersedes") {
+      opts.supersedesEntry = value;
+    } else if (arg === "--basis") {
+      opts.basis = value.split(",").map((item) => item.trim()).filter(Boolean);
+    } else if (arg === "--since") {
+      const parsed = Number(value);
+      if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(parsed)) throw new CliUsageError(`invalid --since value: ${value}`);
+      opts.since = parsed;
+    } else if (arg === "--limit") {
+      const parsed = Number(value);
+      if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(parsed) || parsed <= 0) throw new CliUsageError(`invalid --limit value: ${value}`);
+      opts.roomLimit = parsed;
+    } else if (arg === "--participant") {
+      opts.participant = value;
+    } else if (arg === "--level") {
+      opts.level = value;
+    } else if (arg === "--source-room") {
+      opts.sourceRoom = value;
+    } else if (arg === "--via-device") {
+      opts.viaDevice = value;
+    } else if (arg === "--via-label") {
+      opts.viaLabel = value;
+    } else if (arg === "--kinds") {
+      opts.linkKinds = value.split(",").map((item) => item.trim()).filter(Boolean);
+    } else if (arg === "--topics") {
+      opts.linkTopics = value.split(",").map((item) => item.trim()).filter(Boolean);
     } else {
       throw new CliUsageError(`unknown option: ${arg}\n${CLI_USAGE}`);
     }
@@ -170,15 +270,40 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     }
   } else {
     if (opts.envelopeStdin) throw new CliUsageError(`--envelope-stdin is only valid for relay\n${CLI_USAGE}`);
-    if (opts.noWake && opts.command !== "send") throw new CliUsageError(`--no-wake is only valid for send\n${CLI_USAGE}`);
-    const operatorCommand = opts.command === "inbox" || opts.command === "tail" || opts.command === "reply";
-    if (operatorCommand && nameExplicit) {
-      throw new CliUsageError(`--name is not valid for ${opts.command}: operator commands are always the session "human"\n${CLI_USAGE}`);
+    if (opts.noWake && opts.command !== "send" && opts.command !== "room") throw new CliUsageError(`--no-wake is only valid for send or room post\n${CLI_USAGE}`);
+    const operatorCommand = opts.command === "inbox" || opts.command === "tail" || opts.command === "reply" || opts.command === "room";
+    if (operatorCommand) {
+      // The name is also the stable session id, so one operator per name can exist in the
+      // broker: --name wins, then GENTLE_INTERCOM_OPERATOR_NAME, then "human".
+      if (!nameExplicit) {
+        const fromEnv = (process.env[OPERATOR_NAME_ENV] ?? "").trim();
+        opts.name = fromEnv || DEFAULT_OPERATOR_NAME;
+      }
+      if (!OPERATOR_NAME_RE.test(opts.name)) {
+        throw new CliUsageError(
+          `invalid operator name "${opts.name}": the name is also the session id (1-64 of letters, digits, . _ -)\n${CLI_USAGE}`,
+        );
+      }
     }
     if (opts.command === "reply") {
       if (!opts.to) throw new CliUsageError(`--to is required for reply\n${CLI_USAGE}`);
       if (!opts.id) throw new CliUsageError(`--id is required for reply\n${CLI_USAGE}`);
       if (!opts.text) throw new CliUsageError(`--text is required for reply\n${CLI_USAGE}`);
+    } else if (opts.command === "room") {
+      const roomOp = opts.roomOp;
+      if (roomOp === "post" || roomOp === "propose" || roomOp === "decide") {
+        if (!opts.text) throw new CliUsageError(`room ${roomOp} needs --text\n${CLI_USAGE}`);
+      } else if (opts.text) {
+        throw new CliUsageError(`--text is only valid for room post/propose/decide\n${CLI_USAGE}`);
+      }
+      const viaEntryOp = roomOp === "post" || roomOp === "propose" || roomOp === "decide";
+      if ((opts.viaDevice !== null || opts.viaLabel !== null) && !viaEntryOp) {
+        throw new CliUsageError(`--via-device/--via-label are only valid for room post/propose/decide\n${CLI_USAGE}`);
+      }
+      if (roomOp === "grant" && (!opts.participant || !opts.level)) throw new CliUsageError(`room grant needs --participant and --level\n${CLI_USAGE}`);
+      if (roomOp === "revoke" && !opts.participant) throw new CliUsageError(`room revoke needs --participant\n${CLI_USAGE}`);
+      if ((roomOp === "link" || roomOp === "unlink") && !opts.sourceRoom) throw new CliUsageError(`room ${roomOp} needs --source-room\n${CLI_USAGE}`);
+      if (roomOp === "link" && !opts.level) throw new CliUsageError(`room link needs --level\n${CLI_USAGE}`);
     } else if (!operatorCommand && opts.command !== "list") {
       if (!opts.to) throw new CliUsageError(`--to is required for ${opts.command}\n${CLI_USAGE}`);
       if (!opts.text) throw new CliUsageError(`--text is required for ${opts.command}\n${CLI_USAGE}`);
@@ -204,6 +329,13 @@ export interface CliClient {
    * question this process abandoned.
    */
   cancelAsk?(messageId: string): void;
+  roomJoin?(room: string): Promise<RoomReply>;
+  roomLeave?(room: string): Promise<RoomReply>;
+  roomPost?(room: string, entry: RoomPostInput): Promise<RoomReply>;
+  roomRead?(room: string, options?: { since?: number; limit?: number }): Promise<RoomReply>;
+  roomList?(): Promise<RoomReply>;
+  roomAcl?(room: string, action: "list" | "grant" | "revoke", options?: { participant?: string; level?: string }): Promise<RoomReply>;
+  roomLinks?(room: string, action: "list" | "set" | "remove", options?: { from?: string; level?: string; filter?: { kinds?: string[]; topics?: string[] } }): Promise<RoomReply>;
   disconnect(): Promise<void>;
 }
 
@@ -356,9 +488,9 @@ function formatFederatedRoster(roster: FederatedRoster): string[] {
 export async function runCli(argv: readonly string[], deps: CliDeps): Promise<number> {
   const out = deps.out ?? process.stdout;
   const err = deps.err ?? process.stderr;
-  const reportFailure = (message: string, code = 1, reason?: string): number => {
+  const reportFailure = (message: string, code = 1, reason?: string, failureCode?: string): number => {
     if (argv.includes("--json")) {
-      out.write(`${JSON.stringify({ ok: false, error: message, ...(reason ? { reason } : {}) })}\n`);
+      out.write(`${JSON.stringify({ ok: false, ...(failureCode ? { code: failureCode } : {}), error: message, ...(reason ? { reason } : {}) })}\n`);
     } else {
       err.write(`${message}\n`);
     }
@@ -399,20 +531,24 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
       if (opts.noWake) throw new CliUsageError("--no-wake is not supported for cross-machine send");
     }
   } catch (error) {
-    return reportFailure(error instanceof Error ? error.message : String(error));
+    return reportFailure(
+      error instanceof Error ? error.message : String(error),
+      1,
+      undefined,
+      error instanceof CliUsageError ? "E_USAGE" : "E_INVALID",
+    );
   }
 
-  // The operator commands are the human at the shell: a fixed session name and id
-  // (`human`), so a `send --to human` from any session reaches the operator across
+  // The operator commands are the human at the shell: the session name is also its
+  // stable id (default `human`; `--name` or GENTLE_INTERCOM_OPERATOR_NAME names the
+  // operator), so a `send --to <name>` from any session reaches the operator across
   // invocations through the broker's mailbox, without a new protocol message.
-  const operatorCommand = opts.command === "inbox" || opts.command === "tail" || opts.command === "reply";
-  const registrationName = relayEnvelope
-    ? relaySenderName(relayEnvelope.origin)
-    : operatorCommand ? "human" : opts.name;
+  const operatorCommand = opts.command === "inbox" || opts.command === "tail" || opts.command === "reply" || opts.command === "room";
+  const registrationName = relayEnvelope ? relaySenderName(relayEnvelope.origin) : opts.name;
   try {
     await deps.client.connect(
       buildCliRegistration(registrationName, Date.now(), Boolean(relayEnvelope)),
-      operatorCommand ? "human" : undefined,
+      operatorCommand ? opts.name : undefined,
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -427,10 +563,164 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
         `looked in: ${searched}\n` +
         `if a pi session is running with a different agent directory, set ` +
         `PI_CODING_AGENT_DIR to it (for gentle-shell it is ~/.gentle-shell/agent).`,
+      1,
+      undefined,
+      "E_CONNECTION",
     );
   }
 
   try {
+    if (opts.command === "room") {
+      const roomOp = opts.roomOp as string;
+      const roomName = opts.room as string | null;
+      const unsupported: RoomReply = { kind: "error", code: "E_ROOM_UNSUPPORTED", reason: "this client does not support rooms" };
+      if (roomOp === "outbox" || roomOp === "flush") {
+        const intercomDir = getIntercomDirPath();
+        const records = listOutbox(intercomDir, roomName || undefined);
+        if (roomOp === "outbox") {
+          if (opts.json) {
+            out.write(`${JSON.stringify({ ok: true, outbox: records })}\n`);
+          } else {
+            for (const record of records) out.write(`#${record.room} -> ${record.host} ${record.envelope.requestId ?? ""} ${record.envelope.op ?? ""}\n`);
+          }
+          return 0;
+        }
+        let sent = 0;
+        let kept = 0;
+        for (const record of records) {
+          let target: ReturnType<typeof parseFederatedTarget> = null;
+          try {
+            target = parseFederatedTarget(record.host);
+          } catch {
+            target = null;
+          }
+          if (!target || !deps.federatedSend) {
+            kept += 1;
+            continue;
+          }
+          try {
+            const result = await deps.federatedSend(target, buildRoomEnvelope(record.envelope));
+            if (result.delivered) {
+              removeOutbox(intercomDir, record.envelope.requestId ?? "");
+              sent += 1;
+            } else {
+              kept += 1;
+            }
+          } catch {
+            kept += 1;
+          }
+        }
+        if (opts.json) {
+          out.write(`${JSON.stringify({ ok: true, sent, kept })}\n`);
+        } else {
+          out.write(`flushed: sent=${sent} kept=${kept}\n`);
+        }
+        return kept > 0 ? 1 : 0;
+      }
+      let reply: RoomReply;
+      if (roomOp === "list") {
+        reply = deps.client.roomList ? await deps.client.roomList() : unsupported;
+      } else if (!roomName) {
+        reply = { kind: "error", code: "E_ROOM_INVALID", reason: "room name is required" };
+      } else if (roomOp === "join") {
+        reply = deps.client.roomJoin ? await deps.client.roomJoin(roomName) : unsupported;
+      } else if (roomOp === "leave") {
+        reply = deps.client.roomLeave ? await deps.client.roomLeave(roomName) : unsupported;
+      } else if (roomOp === "read") {
+        reply = deps.client.roomRead ? await deps.client.roomRead(roomName, {
+          ...(opts.since !== null ? { since: opts.since } : {}),
+          ...(opts.roomLimit !== null ? { limit: opts.roomLimit } : {}),
+        }) : unsupported;
+      } else if (roomOp === "links" || roomOp === "link" || roomOp === "unlink") {
+        const filter = {
+          ...(opts.linkKinds ? { kinds: opts.linkKinds } : {}),
+          ...(opts.linkTopics ? { topics: opts.linkTopics } : {}),
+        };
+        reply = deps.client.roomLinks ? await deps.client.roomLinks(roomName, roomOp === "links" ? "list" : roomOp === "link" ? "set" : "remove", {
+          ...(opts.sourceRoom ? { from: opts.sourceRoom } : {}),
+          ...(opts.level ? { level: opts.level.trim().toLowerCase() } : {}),
+          ...(Object.keys(filter).length > 0 ? { filter } : {}),
+        }) : unsupported;
+      } else if (roomOp === "acl" || roomOp === "grant" || roomOp === "revoke") {
+        reply = deps.client.roomAcl ? await deps.client.roomAcl(roomName, roomOp === "acl" ? "list" : roomOp, {
+          ...(opts.participant ? { participant: opts.participant } : {}),
+          ...(opts.level ? { level: opts.level.trim().toLowerCase() } : {}),
+        }) : unsupported;
+      } else {
+        const kind = roomOp === "post" ? "message" : roomOp === "propose" ? "proposal" : roomOp === "decide" ? "decision" : roomOp;
+        const entry: RoomPostInput = {
+          entryId: randomUUID(),
+          kind: kind as RoomPostInput["kind"],
+          text: opts.text as string,
+          ...(kind !== "message" && opts.topic ? { topic: opts.topic } : {}),
+          ...(opts.replyToEntry ? { replyTo: opts.replyToEntry } : {}),
+          ...(kind === "decision" && opts.basis ? { basis: opts.basis } : {}),
+          ...(kind === "decision" && opts.supersedesEntry ? { supersedes: opts.supersedesEntry } : {}),
+          ...(opts.viaDevice || opts.viaLabel ? { via: { ...(opts.viaDevice ? { device: opts.viaDevice } : {}), ...(opts.viaLabel ? { label: opts.viaLabel } : {}) } } : {}),
+          ...(opts.noWake ? { noWake: true } : {}),
+        };
+        reply = deps.client.roomPost ? await deps.client.roomPost(roomName, entry) : unsupported;
+      }
+      let aclResolved: RoomAclResolved[] | null = null;
+      let aclWarning: string | undefined;
+      if (reply.kind === "acl") {
+        const roster = typeof deps.client.listSessions === "function"
+          ? await deps.client.listSessions().catch(() => null)
+          : null;
+        aclResolved = resolveRoomAcl(reply.acl, roster);
+        if (roomOp === "grant" && typeof opts.participant === "string") {
+          aclWarning = roomAclGrantWarning(opts.participant, roster);
+        }
+      }
+      if (reply.kind === "error") return reportFailure(`room ${roomOp} failed: ${reply.reason} (${reply.code})`, 1, undefined, reply.code);
+      if (reply.kind === "ack" && !reply.ok) return reportFailure(`room ${roomOp} refused: ${reply.reason ?? "no reason"}${reply.code ? ` (${reply.code})` : ""}`, 1, undefined, reply.code ?? "E_ROOM_REFUSED");
+      if (reply.kind === "entries") {
+        if (opts.json) {
+          out.write(`${JSON.stringify({ ok: true, room: roomName, entries: reply.entries, nextSeq: reply.nextSeq }, null, 2)}\n`);
+        } else {
+          for (const entry of reply.entries) {
+            const extras = [entry.origin ? `via #${entry.origin.room}` : "", entry.via ? `via ${entry.via.label ?? ""}${entry.via.label && entry.via.device ? "/" : ""}${entry.via.device ?? ""}` : "", entry.topic ? `topic: ${entry.topic}` : "", entry.replyTo ? `replyTo: ${entry.replyTo}` : "", entry.basis?.length ? `basis: ${entry.basis.join(",")}` : "", entry.supersedes ? `supersedes: ${entry.supersedes}` : ""].filter(Boolean).join("; ");
+            out.write(`#${entry.seq} [${entry.kind}] ${entry.from.name || entry.from.id}${extras ? ` (${extras})` : ""}: ${entry.text}\n`);
+          }
+        }
+        return 0;
+      }
+      if (reply.kind === "list") {
+        if (opts.json) {
+          out.write(`${JSON.stringify({ ok: true, rooms: reply.rooms }, null, 2)}\n`);
+        } else {
+          for (const item of reply.rooms) out.write(`#${item.room} members=${item.members} lastSeq=${item.lastSeq}\n`);
+        }
+        return 0;
+      }
+      if (reply.kind === "acl") {
+        const resolvedAcl = aclResolved ?? resolveRoomAcl(reply.acl, null);
+        if (opts.json) {
+          out.write(`${JSON.stringify({ ok: true, room: roomName, acl: resolvedAcl, ...(aclWarning ? { warning: aclWarning } : {}) }, null, 2)}\n`);
+        } else {
+          for (const item of resolvedAcl) out.write(`${item.participant} ${item.level} ${roomAclAnnotation(item)}\n`);
+          if (aclWarning) err.write(`warning: ${aclWarning}\n`);
+        }
+        return 0;
+      }
+      if (reply.kind === "links") {
+        if (opts.json) {
+          out.write(`${JSON.stringify({ ok: true, room: roomName, links: reply.links }, null, 2)}\n`);
+        } else {
+          for (const link of reply.links) out.write(`#${link.from} -> ${link.level}${link.filter ? ` ${JSON.stringify(link.filter)}` : ""}\n`);
+        }
+        return 0;
+      }
+      if (reply.kind === "ack") {
+        if (opts.json) {
+          out.write(`${JSON.stringify({ ok: true, room: roomName, ...(reply.seq !== undefined ? { seq: reply.seq } : {}), ...(reply.entry ? { entry: reply.entry, entryId: reply.entry.id } : {}) }, null, 2)}\n`);
+        } else {
+          out.write(`ok #${roomName}${reply.seq !== undefined ? ` seq=${reply.seq}` : ""}${reply.entry ? ` id=${reply.entry.id}` : ""}\n`);
+        }
+        return 0;
+      }
+      return reportFailure(`unexpected reply for room ${roomOp}`);
+    }
     if (operatorCommand) {
       if (opts.command === "inbox" || opts.command === "tail") {
         const print = (record: OperatorRecord): void => {
@@ -630,7 +920,7 @@ async function readProcessStdin(): Promise<string> {
 export async function runMain(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
   const config = loadConfig();
   return runCli(argv, {
-    client: new IntercomClient(),
+    client: new IntercomClient({ roomEntries: false }),
     machineName: config.crossMachine.machineName,
     crossMachineSend: (target, text, origin) => sendCrossMachine(target, text, origin, {
       remoteCommand: config.crossMachine.remoteCommand,

@@ -4,6 +4,14 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-23
+
+### Highlights
+- `rooms-v1` (additive to v1, capability-gated like ask-defer): named rooms with an append-only JSONL log per room and scope, ordered ACL `read < comment < propose < decide < admin`, immutable entries (message, proposal, decision), idempotent by entryId, fan-out and read cursors.
+- Federation for rooms: posts over JSON to a gateway session, daemon-derived identity, `onBehalfOf` for admins, replication to federated members, local mirror, outbox with queued notice and `outbox`/`flush`.
+- Room-to-room links with level and kind/topic filters, dedupe by entry id, chain-free; TUI overlay `/gi-rooms` with list, scrolling log, composer and wrapped long entries.
+- Named operator identity (`--name`) in the operator CLI (`inbox`, `tail`, `reply`).
+
 ## [0.20.9] - 2026-12-23
 
 ### Highlights

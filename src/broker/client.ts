@@ -6,7 +6,7 @@ import { getBrokerConnectTarget, type BrokerConnectTarget } from "./paths.ts";
 import { isMessage, isMessageControl, isMessageReceipt, isSessionInfo } from "./protocol.ts";
 import { getIntercomScopeId } from "../config.ts";
 import { envRenamed } from "../env-compat.ts";
-import { ASK_DEFER_FEATURE, EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE, type DeliveryDetails } from "../types.ts";
+import { ASK_DEFER_FEATURE, EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, ROOM_LINKS_FEATURE, ROOMS_FEATURE, SESSION_HELD_ERROR_CODE, type DeliveryDetails } from "../types.ts";
 import type {
   Attachment,
   BrokerMessage,
@@ -16,10 +16,25 @@ import type {
   MessageControl,
   MessageProvenance,
   MessageReceipt,
+  RoomAclEntry,
+  RoomEntry,
+  RoomInfo,
+  RoomLevel,
+  RoomLink,
+  RoomLinkFilter,
+  RoomPostInput,
   SessionInfo,
   SessionHolder,
   SessionRegistration,
 } from "../types.ts";
+
+export type RoomReply =
+  | { kind: "ack"; ok: boolean; code?: string; reason?: string; seq?: number; entry?: RoomEntry }
+  | { kind: "entries"; entries: RoomEntry[]; nextSeq: number }
+  | { kind: "list"; rooms: RoomInfo[] }
+  | { kind: "acl"; acl: RoomAclEntry[] }
+  | { kind: "links"; links: RoomLink[] }
+  | { kind: "error"; code: string; reason: string };
 
 interface SendOptions {
   text: string;
@@ -76,12 +91,20 @@ function parseSessionHolder(value: unknown): SessionHolder {
 }
 
 export class IntercomClient extends EventEmitter {
+  /** Whether this client consumes room_entry pushes; CLI/MCP do not. */
+  private readonly advertiseRoomEntries: boolean;
   private socket: net.Socket | null = null;
+
+  constructor(options: { roomEntries?: boolean } = {}) {
+    super();
+    this.advertiseRoomEntries = options.roomEntries !== false;
+  }
   private _sessionId: string | null = null;
   private _features = new Set<string>();
   private pendingSends = new Map<string, { resolve: (r: SendResult) => void; reject: (e: Error) => void }>();
   private pendingLists = new Map<string, { resolve: (sessions: SessionInfo[]) => void; reject: (e: Error) => void }>();
   private pendingAskControls = new Map<string, { resolve: (applied: boolean) => void }>();
+  private pendingRooms = new Map<string, { resolve: (reply: RoomReply) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
   private nextSenderSequence = 1;
   private disconnecting = false;
   private disconnectError: Error | null = null;
@@ -101,6 +124,11 @@ export class IntercomClient extends EventEmitter {
       pending.resolve(false);
     }
     this.pendingAskControls.clear();
+    for (const pending of this.pendingRooms.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pendingRooms.clear();
   }
 
   get sessionId(): string | null {
@@ -308,7 +336,7 @@ export class IntercomClient extends EventEmitter {
         writeMessage(socket, {
           type: "register",
           session: { ...session, livenessIntervalMs: getLivenessIntervalMs() },
-          features: [ASK_DEFER_FEATURE],
+          features: [ASK_DEFER_FEATURE, ...(this.advertiseRoomEntries ? [ROOMS_FEATURE] : [])],
           ...(sessionId ? { sessionId } : {}),
           ...(scopeId ? { scopeId } : {}),
           ...(typeof target === "string" ? {} : { stateId: target.stateId }),
@@ -469,6 +497,70 @@ export class IntercomClient extends EventEmitter {
         }
         this.emit("broker_message", brokerMessage as BrokerMessage);
         this.emit("ask_deferred", brokerMessage.messageId, brokerMessage.fromSessionId);
+        break;
+      }
+
+      case "room_ack": {
+        if (typeof brokerMessage.requestId !== "string" || typeof brokerMessage.room !== "string" || typeof brokerMessage.ok !== "boolean") {
+          throw new Error("Invalid room_ack");
+        }
+        this.resolveRoom(brokerMessage.requestId, {
+          kind: "ack",
+          ok: brokerMessage.ok,
+          ...(typeof brokerMessage.code === "string" ? { code: brokerMessage.code } : {}),
+          ...(typeof brokerMessage.reason === "string" ? { reason: brokerMessage.reason } : {}),
+          ...(typeof brokerMessage.seq === "number" ? { seq: brokerMessage.seq } : {}),
+          ...(brokerMessage.entry !== undefined ? { entry: brokerMessage.entry as RoomEntry } : {}),
+        });
+        break;
+      }
+
+      case "room_entries": {
+        if (typeof brokerMessage.requestId !== "string" || typeof brokerMessage.room !== "string" || !Array.isArray(brokerMessage.entries) || typeof brokerMessage.nextSeq !== "number") {
+          throw new Error("Invalid room_entries");
+        }
+        this.resolveRoom(brokerMessage.requestId, { kind: "entries", entries: brokerMessage.entries as RoomEntry[], nextSeq: brokerMessage.nextSeq });
+        break;
+      }
+
+      case "room_list_result": {
+        if (typeof brokerMessage.requestId !== "string" || !Array.isArray(brokerMessage.rooms)) {
+          throw new Error("Invalid room_list_result");
+        }
+        this.resolveRoom(brokerMessage.requestId, { kind: "list", rooms: brokerMessage.rooms as RoomInfo[] });
+        break;
+      }
+
+      case "room_acl_result": {
+        if (typeof brokerMessage.requestId !== "string" || typeof brokerMessage.room !== "string" || !Array.isArray(brokerMessage.acl)) {
+          throw new Error("Invalid room_acl_result");
+        }
+        this.resolveRoom(brokerMessage.requestId, { kind: "acl", acl: brokerMessage.acl as RoomAclEntry[] });
+        break;
+      }
+
+      case "room_links_result": {
+        if (typeof brokerMessage.requestId !== "string" || typeof brokerMessage.room !== "string" || !Array.isArray(brokerMessage.links)) {
+          throw new Error("Invalid room_links_result");
+        }
+        this.resolveRoom(brokerMessage.requestId, { kind: "links", links: brokerMessage.links as RoomLink[] });
+        break;
+      }
+
+      case "room_error": {
+        if (typeof brokerMessage.requestId !== "string" || typeof brokerMessage.code !== "string" || typeof brokerMessage.reason !== "string") {
+          throw new Error("Invalid room_error");
+        }
+        this.resolveRoom(brokerMessage.requestId, { kind: "error", code: brokerMessage.code, reason: brokerMessage.reason });
+        break;
+      }
+
+      case "room_entry": {
+        if (typeof brokerMessage.room !== "string" || typeof brokerMessage.entry !== "object" || brokerMessage.entry === null) {
+          throw new Error("Invalid room_entry");
+        }
+        this.emit("broker_message", brokerMessage as BrokerMessage);
+        this.emit("room_entry", brokerMessage.room, brokerMessage.entry as RoomEntry);
         break;
       }
 
@@ -839,6 +931,101 @@ export class IntercomClient extends EventEmitter {
       } catch {
         settle(false);
       }
+    });
+  }
+
+  /** Send one room request and wait for its broker reply (ack, entries, list, acl or error). */
+  private roomRequest(message: Extract<ClientMessage, { type: "room_join" | "room_leave" | "room_post" | "room_read" | "room_list" | "room_acl" | "room_links" }>, timeoutMs = 5000): Promise<RoomReply> {
+    let socket: net.Socket;
+    try {
+      if (!this.supportsFeature(ROOMS_FEATURE)) {
+        throw new Error(`Connected broker does not support ${ROOMS_FEATURE}`);
+      }
+      socket = this.requireActiveSocket();
+    } catch (error) {
+      return Promise.reject(toError(error));
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.pendingRooms.delete(message.requestId)) {
+          reject(new Error("Room request timeout"));
+        }
+      }, timeoutMs);
+      timer.unref?.();
+      this.pendingRooms.set(message.requestId, { resolve: (reply) => { clearTimeout(timer); resolve(reply); }, reject: (error) => { clearTimeout(timer); reject(error); }, timer });
+      try {
+        writeMessage(socket, message);
+      } catch (error) {
+        clearTimeout(timer);
+        this.pendingRooms.delete(message.requestId);
+        reject(toError(error));
+      }
+    });
+  }
+
+  private resolveRoom(requestId: string, reply: RoomReply): void {
+    const pending = this.pendingRooms.get(requestId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingRooms.delete(requestId);
+    pending.resolve(reply);
+  }
+
+  roomJoin(room: string): Promise<RoomReply> {
+    return this.roomRequest({ type: "room_join", requestId: randomUUID(), room });
+  }
+
+  roomLeave(room: string): Promise<RoomReply> {
+    return this.roomRequest({ type: "room_leave", requestId: randomUUID(), room });
+  }
+
+  roomPost(room: string, entry: RoomPostInput): Promise<RoomReply> {
+    return this.roomRequest({ type: "room_post", requestId: randomUUID(), room, entry });
+  }
+
+  roomRead(room: string, options: { since?: number; limit?: number } = {}): Promise<RoomReply> {
+    return this.roomRequest({
+      type: "room_read",
+      requestId: randomUUID(),
+      room,
+      ...(options.since !== undefined ? { since: options.since } : {}),
+      ...(options.limit !== undefined ? { limit: options.limit } : {}),
+    });
+  }
+
+  roomList(): Promise<RoomReply> {
+    return this.roomRequest({ type: "room_list", requestId: randomUUID() });
+  }
+
+  roomAcl(room: string, action: "list" | "grant" | "revoke", options: { participant?: string; level?: RoomLevel } = {}): Promise<RoomReply> {
+    return this.roomRequest({
+      type: "room_acl",
+      requestId: randomUUID(),
+      room,
+      action,
+      ...(options.participant !== undefined ? { participant: options.participant } : {}),
+      ...(options.level !== undefined ? { level: options.level } : {}),
+    });
+  }
+
+  roomLinks(room: string, action: "list" | "set" | "remove", options: { from?: string; level?: RoomLevel; filter?: RoomLinkFilter } = {}): Promise<RoomReply> {
+    // Links arrived after rooms-v1 existed: an older broker advertises rooms-v1 and would
+    // treat the room_links frame as an unknown client message and drop the socket.
+    if (!this.supportsFeature(ROOM_LINKS_FEATURE)) {
+      return Promise.resolve({
+        kind: "error",
+        code: "E_ROOM_LINKS_UNSUPPORTED",
+        reason: "Connected broker does not support room-links-v1",
+      });
+    }
+    return this.roomRequest({
+      type: "room_links",
+      requestId: randomUUID(),
+      room,
+      action,
+      ...(options.from !== undefined ? { from: options.from } : {}),
+      ...(options.level !== undefined ? { level: options.level } : {}),
+      ...(options.filter !== undefined ? { filter: options.filter } : {}),
     });
   }
 

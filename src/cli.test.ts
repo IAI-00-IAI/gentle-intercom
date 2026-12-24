@@ -705,21 +705,46 @@ test("regression: without a peer source the local roster prints what it always d
 // Operator CLI (plan operator-cli, T1)
 //
 // The human is a participant, not a special case: `inbox`, `tail` and `reply` register
-// as the session name and id `human`, so `send --to human` reaches whoever is at the
-// shell, across invocations, with no new protocol message. They never wake a session:
-// the operator is receive-side.
+// as a session whose name is also its stable id — `human` by default, or whatever
+// `--name` / GENTLE_INTERCOM_OPERATOR_NAME says — so `send --to <name>` reaches that
+// operator across invocations, with no new protocol message. They never wake a
+// session: the operator is receive-side.
 // ---------------------------------------------------------------------------
 
-test("parseCliArgs defaults the operator commands to a bounded window and no reply id", () => {
-  const inbox = parseCliArgs(["inbox"]);
-  assert.equal(inbox.command, "inbox");
-  assert.equal(inbox.waitMs, 500);
-  assert.equal(inbox.json, false);
-  assert.equal(inbox.id, null);
+test("parseCliArgs defaults the operator commands to a bounded window, no reply id and the human name", () => {
+  const previous = process.env.GENTLE_INTERCOM_OPERATOR_NAME;
+  delete process.env.GENTLE_INTERCOM_OPERATOR_NAME;
+  try {
+    const inbox = parseCliArgs(["inbox"]);
+    assert.equal(inbox.command, "inbox");
+    assert.equal(inbox.waitMs, 500);
+    assert.equal(inbox.json, false);
+    assert.equal(inbox.id, null);
+    assert.equal(inbox.name, "human", "the operator defaults to the session 'human'");
 
-  const tail = parseCliArgs(["tail"]);
-  assert.equal(tail.command, "tail");
-  assert.equal(tail.seconds, null, "an unbounded tail is the default: it runs until a signal");
+    const tail = parseCliArgs(["tail"]);
+    assert.equal(tail.command, "tail");
+    assert.equal(tail.seconds, null, "an unbounded tail is the default: it runs until a signal");
+    assert.equal(tail.name, "human");
+  } finally {
+    if (previous !== undefined) process.env.GENTLE_INTERCOM_OPERATOR_NAME = previous;
+  }
+});
+
+test("the operator name can be chosen with --name or GENTLE_INTERCOM_OPERATOR_NAME", () => {
+  assert.equal(parseCliArgs(["inbox", "--name", "alice"]).name, "alice");
+  assert.equal(parseCliArgs(["tail", "--name", "ops-1"]).name, "ops-1");
+  assert.equal(parseCliArgs(["reply", "--to", "w", "--id", "m", "--text", "hi", "--name", "ops_2"]).name, "ops_2");
+
+  const previous = process.env.GENTLE_INTERCOM_OPERATOR_NAME;
+  process.env.GENTLE_INTERCOM_OPERATOR_NAME = "family-pc";
+  try {
+    assert.equal(parseCliArgs(["inbox"]).name, "family-pc", "the environment names the operator when --name is absent");
+    assert.equal(parseCliArgs(["inbox", "--name", "alice"]).name, "alice", "--name beats the environment");
+  } finally {
+    if (previous === undefined) delete process.env.GENTLE_INTERCOM_OPERATOR_NAME;
+    else process.env.GENTLE_INTERCOM_OPERATOR_NAME = previous;
+  }
 });
 
 test("parseCliArgs parses the operator options", () => {
@@ -744,9 +769,18 @@ test("parseCliArgs rejects invalid operator values and incomplete replies", () =
   assert.throws(() => parseCliArgs(["reply", "--to", "w", "--text", "hi"]), /--id is required/);
   assert.throws(() => parseCliArgs(["reply", "--id", "msg-1", "--text", "hi"]), /--to is required/);
   assert.throws(() => parseCliArgs(["reply", "--to", "w", "--id", "msg-1"]), /--text is required/);
-  // The operator identity is fixed: --name on these commands would be a silent no-op.
-  for (const argv of [["inbox", "--name", "bob"], ["tail", "--name", "bob"], ["reply", "--to", "w", "--id", "m", "--text", "hi", "--name", "bob"]]) {
-    assert.throws(() => parseCliArgs(argv), /--name is not valid for/);
+  // The name is also the stable session id: whitespace, "@" and over-long names are refused.
+  for (const name of ["", "bad name", "a@b", "x".repeat(65)]) {
+    for (const argv of [
+      ["inbox", "--name", name],
+      ["tail", "--name", name],
+      ["reply", "--to", "w", "--id", "m", "--text", "hi", "--name", name],
+    ]) {
+      assert.throws(() => parseCliArgs(argv), /invalid operator name/);
+    }
+  }
+  for (const name of ["alice", "ricardo-PC", "ops_1", "a.b"]) {
+    assert.equal(parseCliArgs(["inbox", "--name", name]).name, name);
   }
 });
 
@@ -755,6 +789,7 @@ test("the usage string lists the operator commands", () => {
   assert.match(CLI_USAGE, /tail/);
   assert.match(CLI_USAGE, /reply/);
   assert.match(CLI_USAGE, /--id/);
+  assert.match(CLI_USAGE, /--name <operator>/);
 });
 
 test("runCli inbox registers as the human session and prints what the broker delivered", async () => {
@@ -774,6 +809,22 @@ test("runCli inbox registers as the human session and prints what the broker del
   assert.equal(client.sessionIds[0], "human", "the stable id is what makes send --to human reach the operator");
   assert.equal(client.sends.length, 0);
   assert.equal(client.disconnected, true);
+});
+
+test("runCli inbox --name registers under that name and its stable session id", async () => {
+  const client = new FakeClient();
+  const out = new MemorySink();
+  assert.equal(await runCli(["inbox", "--wait-ms", "0", "--name", "alice"], { client, out, err: new MemorySink() }), 0);
+  assert.equal(client.registrations[0]?.name, "alice");
+  assert.equal(client.sessionIds[0], "alice", "send --to alice reaches this operator");
+});
+
+test("runCli reply --name replies as the named operator", async () => {
+  const client = new FakeClient();
+  const out = new MemorySink();
+  assert.equal(await runCli(["reply", "--to", "worker", "--id", "msg-1", "--text", "ok", "--name", "alice"], { client, out, err: new MemorySink() }), 0);
+  assert.equal(client.registrations[0]?.name, "alice");
+  assert.equal(client.sessionIds[0], "alice");
 });
 
 test("runCli inbox with no messages is success, and --json says so", async () => {
@@ -931,4 +982,78 @@ test("regression: list does not pin a session id either", async () => {
   const client = new FakeClient({ sessions: [sessionFixture()] });
   assert.equal(await runCli(["list"], { client, out: new MemorySink(), err: new MemorySink() }), 0);
   assert.equal(client.sessionIds[0], undefined);
+});
+
+test("--name is accepted on every room op and defaults to human", () => {
+  const join = parseCliArgs(["room", "join", "design", "--name", "companion", "--json"]);
+  assert.equal(join.command, "room");
+  assert.equal(join.roomOp, "join");
+  assert.equal(join.room, "design");
+  assert.equal(join.name, "companion");
+  assert.equal(join.json, true);
+  const post = parseCliArgs(["room", "post", "design", "--text", "hola", "--name", "companion"]);
+  assert.equal(post.name, "companion");
+  const read = parseCliArgs(["room", "read", "design", "--name", "companion"]);
+  assert.equal(read.name, "companion");
+  const acl = parseCliArgs(["room", "grant", "design", "--participant", "bob", "--level", "comment", "--name", "companion"]);
+  assert.equal(acl.name, "companion");
+  assert.match(CLI_USAGE, /room <op> \.\.\. \[--name <operator>\]/);
+});
+
+test("room post accepts --via-device/--via-label and rejects them on other room ops", () => {
+  const post = parseCliArgs(["room", "post", "design", "--text", "hola", "--via-device", "movil-ricardo", "--via-label", "Ricardo"]);
+  assert.equal(post.viaDevice, "movil-ricardo");
+  assert.equal(post.viaLabel, "Ricardo");
+  assert.throws(
+    () => parseCliArgs(["room", "read", "design", "--via-device", "movil-ricardo"]),
+    /--via-device\/--via-label are only valid for room post\/propose\/decide/,
+  );
+  assert.throws(() => parseCliArgs(["room", "join", "design", "--via-label", "x"]), /only valid for room post/);
+});
+
+test("room acl --json adds resolved per entry and grant adds an additive warning, keeping participant/level", async () => {
+  const alice = "01a20385-923a-757b-b490-a3fd686371df";
+  const gone = "6b2b0f7c-2d40-4e14-9a77-1e4e0e3a9b11";
+  const out = new MemorySink();
+  const err = new MemorySink();
+  const acl = [
+    { participant: alice, level: "admin" },
+    { participant: gone, level: "read" },
+    { participant: "worker@fed:6f6285b6", level: "comment" },
+  ];
+  const client = {
+    sessionId: "companion",
+    async connect() {},
+    async disconnect() {},
+    async listSessions() {
+      return [{ id: alice, name: "alice", cwd: "/tmp", model: "m", pid: 1, startedAt: 1, lastActivity: 1 }];
+    },
+    async roomAcl(_room: string, action: string, options: { participant?: string; level?: string } = {}) {
+      if (action === "grant" && options.participant === "typo-name") {
+        return { kind: "acl", acl: [...acl, { participant: "typo-name", level: options.level }] };
+      }
+      return { kind: "acl", acl };
+    },
+  } as any;
+  const code = await runCli(["room", "acl", "design", "--name", "companion", "--json"], { client, out, err });
+  assert.equal(code, 0);
+  const payload = JSON.parse(out.text());
+  assert.equal(payload.ok, true);
+  assert.equal(payload.room, "design");
+  assert.deepEqual(payload.acl[0], {
+    participant: alice,
+    level: "admin",
+    resolved: { status: "connected", sessionId: alice, name: "alice" },
+  });
+  assert.deepEqual(payload.acl[1].resolved, { status: "offline" });
+  assert.deepEqual(payload.acl[2].resolved, { status: "federated" });
+  assert.equal(payload.warning, undefined);
+
+  const grantOut = new MemorySink();
+  const grantCode = await runCli(["room", "grant", "design", "--participant", "typo-name", "--level", "read", "--name", "companion", "--json"], { client, out: grantOut, err: new MemorySink() });
+  assert.equal(grantCode, 0, "the warning is not an error and the grant still succeeds");
+  const grantPayload = JSON.parse(grantOut.text());
+  assert.equal(grantPayload.ok, true);
+  assert.match(grantPayload.warning, /does not match any currently connected session/);
+  assert.equal(grantPayload.acl.some((item: any) => item.participant === "typo-name" && item.resolved.status === "unknown"), true);
 });

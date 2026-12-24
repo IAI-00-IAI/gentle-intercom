@@ -355,3 +355,83 @@ never receives a frame it cannot parse:
   changes, and the broker's `AskEdge` gains `state: "blocking" | "deferred"`; the mutual-ask
   check only counts blocking edges (`broker.ts`).
 - Deferred edges are in memory like every other ask edge today: a broker restart drops them.
+
+
+## 8. Rooms (`rooms-v1`)
+
+A room is a broker-owned virtual session (`#name`) with an append-only JSONL log under
+`<intercomDir>/rooms/<scope>/<room>.jsonl` and its ACL in `<room>.acl.json`; entries carry a
+per-room `seq` (`message` | `proposal` | `decision`, immutable, `replyTo`/`topic`/`basis`/
+`supersedes`). Additive inside v1 and gated by capability: the broker advertises
+`rooms-v1` in `registered.features`; the client advertises it in `register.features`; new
+frames are only sent to clients that advertised it.
+
+- Client → broker: `room_join`, `room_leave`, `room_post`, `room_read`, `room_list`,
+  `room_acl` (`list|grant|revoke`), `room_links` (`list|set|remove`), each with a `requestId`.
+- Broker → client: `room_ack`, `room_entries`, `room_list_result`, `room_acl_result`,
+  `room_links_result`, `room_error`, and `room_entry` fan-out to joined members that advertised `rooms-v1`.
+- ACL levels are ordered `read < comment < propose < decide < admin` and fail closed; the
+  first `room_join` creates the room with the joiner as `admin`. `room_post` needs
+  `comment` (message), `propose` (proposal) or `decide` (decision); `replyTo`/`basis`/
+  `supersedes` must name entries of the same room; `entryId` is idempotent.
+- An `admin` session may post with `onBehalfOf` (used by a federated gateway to record a
+  remote member's entry with its federated identity).
+- **Attribution (`room-via-v1`)**: an entry may carry an optional self-asserted
+  `via: { device?: string, label?: string }` (1–120 chars each, no control characters, at
+  least one field). The broker stores it in `RoomEntry.via` and returns it in `room_read` and
+  the `room_ack` entry; invalid values are refused with `E_ROOM_INVALID`. It is attribution,
+  not authentication; brokers without `room-via-v1` ignore the field. `registered.features`
+  advertises `room-via-v1`.
+
+**Federated rooms** cross machines as federated intercom messages whose text is a JSON room
+envelope (`{"gentleIntercomRoom":1,"kind":"request|result|replicate","room":…}`) sent to
+the gateway session (`<gatewaySessionId>@fed:<fingerprint>`). The gateway authorizes the
+daemon-verified participant `<sessionId>@fed:<fp8>` against the room ACL, applies the op on
+its behalf and replies with a `result` envelope; every new entry is replicated to the other
+federated ACL participants (`replicate`). Members keep a local mirror
+(`rooms-remote.json`) for offline reads and a persisted outbox (`rooms-outbox/`) when the
+gateway is unreachable for an existing room: the tool returns `queued: true`, notifies the
+operator and offers `outbox`/`flush`; a new room needs a live gateway (`room_host_offline`).
+
+
+**Fan-out and notices.** Besides the joined members (who receive `room_entry` if they
+advertised `rooms-v1`), the broker adds recipients derived from the log:
+- a new `proposal` and every `decision` go to **all room participants** P(room) = ACL entries
+  with level `read` or above ∪ log authors whose id/name matches the current ACL (never the
+  entry's own author);
+- a `message` belonging to a proposal thread goes to **the proposal's participants** Q(P) =
+  authors of the thread's entries ∩ current ACL. The thread of a proposal is: the proposal
+  itself; every entry whose `replyTo` resolves into the thread; decisions citing it through
+  `replyTo` or `basis`; replies to those decisions; and entries without a `replyTo`/`basis`
+  thread whose `topic` matches, attached to the latest prior proposal with that topic;
+- a plain `message` outside any proposal thread stays joined-members only.
+
+A targeted connected participant that advertised `rooms-v1` receives `room_entry`; a connected
+participant without `rooms-v1` (CLI, MCP, old clients) receives an ordinary `message` notice;
+an offline participant gets the notice persisted in `room-notices/<scope>.jsonl` (24 h) and
+flushed as an ordinary `message` frame on its next register. A notice has deterministic id
+`room-notice:<room>:<entryId>`, text prefixed `[room #<room> seq <seq>] …`, and the additive
+Message field `roomNotice { room, seq, kind, entryId }`; the entry itself is also in the log
+for `room read`. `noWake` is preserved on the notice. Federated participants keep the existing
+replication (every entry to every `@fed` ACL participant).
+
+**Room ACL participant identities.** A local session matches an ACL entry by its full
+`SessionInfo.id` (the long UUID) or its full `SessionInfo.name` (session name/alias), case
+insensitive; the short 8-character id shown by `list` is **not** usable for ACL matching.
+CLI operators register with `id = name = --name` (default `human`). `grant` does **not**
+validate that the participant exists: any non-empty string is stored, so a typo is a dead
+entry (there is no implicit "human" bucket). Federated participants are stored as
+`<sessionId>@fed:<fp8>` (the 8-hex fingerprint prefix written by the daemon) and are verified
+by the gateway that relays the entry. Matching is done by name or id when the ACL is
+consulted, so renaming a session invalidates an ACL entry granted by its old name; an entry
+granted by the stable session id keeps matching.
+
+ACL resolution against the live roster (`resolved`) and the non-blocking `grant` warning are client-side output enrichments; the wire frame `room_acl_result { requestId, room, acl }` does not change.
+
+**Room links** are gated by their own feature `room-links-v1` in `registered.features` (brokers from before links advertise `rooms-v1` without it; a client must not send `room_links` to them because unknown client frames drop the socket). Frames: `room_links` client frame, `room_links_result` reply. a destination room's
+admin links a source room (`set { from, level, filter? }`) to forward the source's entries
+into the destination. Forwarding requires the link level to cover the entry kind (`comment`
+for `message`, `propose` for `proposal`, `decide` for `decision`) and the optional filter
+(`kinds`, `topics`). The forwarded entry keeps the source entry's `id` (dedupe), gets its own
+`seq` in the destination and carries `origin { room, id, chain }`; forwarding recurses at most
+4 hops and never into a room already in `chain`, so linked rooms cannot loop.

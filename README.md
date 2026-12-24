@@ -80,22 +80,21 @@ Each pi session that has `gentle-intercom` loaded and enabled connects to a tiny
 
 ## Install
 
-**On npm and in the repository.** `gentle-intercom` is published on npm — latest `0.20.9`, with
+**On npm and in the repository.** `gentle-intercom` is published on npm — latest `0.21.0`, with
 provenance through trusted publishing — so there are two ways in, and one rule that keeps both of
-them from ageing badly. (The npm tarball of 0.20.9 still carries the old "not on npm" sentence in
-its README; it will be corrected on npm with the next release.)
+them from ageing badly. 
 
 **Into a gentle-shell agent** — the extension and its skill, where the shell looks for them:
 
 ```bash
-gentle-shell install npm:gentle-intercom@0.20.9
+gentle-shell install npm:gentle-intercom@0.21.0
 ```
 
-`gentle-shell` forwards `install` to `pi install`, so `pi install npm:gentle-intercom@0.20.9` is the
+`gentle-shell` forwards `install` to `pi install`, so `pi install npm:gentle-intercom@0.21.0` is the
 same command from a plain Pi. From the repository instead, pinned to a tag:
 
 ```bash
-gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.20.9
+gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.21.0
 ```
 
 Either way it adds the package to `settings.json`; the skill arrives as `skills/gentle-intercom/SKILL.md`.
@@ -103,10 +102,10 @@ Either way it adds the package to `settings.json`; the skill arrives as `skills/
 **Into a project's own dependencies** — for a tree that vendors it:
 
 ```bash
-npm install gentle-intercom@0.20.9
+npm install gentle-intercom@0.21.0
 ```
 
-Or from the repository: `npm install github:IAI-00-IAI/gentle-intercom#v0.20.9`.
+Or from the repository: `npm install github:IAI-00-IAI/gentle-intercom#v0.21.0`.
 
 **Two grammars, and they are not interchangeable:** `git:host/path@ref` for the Pi installer,
 `host/path#ref` for plain npm — and, when installing from the registry through Pi, `npm:pkg@version`.
@@ -128,7 +127,7 @@ be at "the latest" and still disagree — and neither can see why the ask fails.
 
 **A version written into a document goes stale by design, and this one did: it said `v0.20.0` while
 `v0.20.3` was out, and copying it installed a build without the return address, without the skill
-that names `@fed:`, and without the asynchronous ask.** The lines above are pinned to `0.20.9`;
+that names `@fed:`, and without the asynchronous ask.** The lines above are pinned to `0.21.0`;
 before copying them, read the current one with `npm view gentle-intercom version`. **Pin a tag or a
 version; a moving branch is a package whose version says nothing.**
 
@@ -415,6 +414,73 @@ Cancellation is explicit: call `intercom({ action: "cancel", messageId })` to re
 
 The planner typically uses `send`. If you prefer manual approval for outgoing non-reply messages, turn on `confirmSend: true`. The worker uses `ask` for everything (no confirmation needed, gets answers inline), so it can operate autonomously either way.
 
+### Rooms (multi-agent, persistent)
+
+Rooms let several agents share a **persistent, reviewable log** instead of 1↔1 messages.
+A room is a broker-owned virtual session (`#name` in the roster) with an append-only log
+on disk under `<agentDir>/gentle-intercom/rooms/` and a per-room sequence number; use the
+`intercom` tool with `action: "room"`:
+
+```typescript
+intercom({ action: "room", op: "join", room: "design" })        // create (creator = admin) or join
+intercom({ action: "room", op: "post", room: "design", message: "propongo A porque…" })
+intercom({ action: "room", op: "propose", room: "design", topic: "codec", message: "usar A" })
+intercom({ action: "room", op: "decide", room: "design", topic: "codec", message: "adoptamos A", replyTo: "<proposal id>", basis: ["<arg id>"] })
+intercom({ action: "room", op: "read", room: "design", since: 0 })   // debate + proposals + decisions
+intercom({ action: "room", op: "grant", room: "design", participant: "worker", level: "comment" })
+```
+
+- **Entries are immutable**: `message` (debate/arguments, optional `replyTo`), `proposal`
+  (candidate decision, optional `topic`), `decision` (adopted; `topic`, `replyTo`, `basis`
+  entry ids, optional `supersedes` of an earlier decision). The debate stays as the
+  reviewable ground of the decision; there is no voting.
+- **Permissions (ACL)** are ordered levels `read < comment < propose < decide < admin`,
+  closed by default: anyone not in the ACL cannot see the room. `read` = read and receive
+  replicas; `comment` = post; `propose` = add proposals; `decide` = adopt decisions;
+  `admin` = manage the ACL (`op: "acl" | "grant" | "revoke"`). Levels can be granted to a
+  local session, a named human operator, a federated session (`<sessionId>@fed:<fp>`) or
+  another room. In the `/gi-rooms` overlay composer (as a room admin): `g: participant level`
+  grants, `x: participant` revokes and `acl` shows or hides the ACL panel.
+- **Delivery and fan-out**: joined members get every entry as `room_entry` (wake follows
+  `peerLevels`/`wake`, and `noWake: true` keeps a post quiet); **proposals and decisions go to
+  every room participant** (ACL ≥ `read` ∪ authors ∩ ACL); **messages in a proposal thread go
+  to the proposal's participants** (thread = `replyTo` closure + decisions citing it via
+  `replyTo`/`basis` + replies to those decisions + `topic` matching the latest prior proposal);
+  plain messages stay joined-only. Connected `rooms-v1` participants get `room_entry`;
+  offline participants (or clients without `rooms-v1`) get an ordinary inbox `message` notice
+  (`room-notice:<room>:<entryId>`, text `[room #name seq N] …`, `roomNotice` field) readable
+  with `inbox`/`intercom_pending`/`room read`; a member that was away catches up with
+  `read since=<last seq>`.
+- **Federated rooms**: a room lives in the broker of its hosting machine; remote members
+  reach it through a **gateway** session (an admin of the room) with
+  `host: "<gatewaySessionId>@fed:<fingerprint>"` on the `room` action (`join`, `post`,
+  `propose`, `decide`, `read`). The gateway authorizes the daemon-verified federated
+  identity against the ACL, applies the op on its behalf and replicates every entry to the
+  other federated participants; remote members keep a cached mirror for offline reads.
+  If the gateway is unreachable: a **new** room cannot be created (`room_host_offline`,
+  nothing queued); a post to an **existing** room is queued locally (`queued: true`), the
+  tool result explains how to proceed, the operator (`human` or a named operator) is
+  notified, and `op: "outbox"`/`"flush"` review or retry the queue. There are no silent
+  endless retries.
+- **Rooms as interlocutors (links)**: a destination room can forward entries from another
+  room: `intercom({ action: "room", op: "link", room: "target", sourceRoom: "source", level: "decide", kinds: ["decision"], topics: ["codec"] })` (admin of the destination). The link's
+  ordered level decides which kinds cross (`message` needs `comment`, `proposal` needs
+  `propose`, `decision` needs `decide`); optional `kinds`/`topics` filter further. Forwarded
+  entries keep the same entry id (dedupe), carry `origin` (`room`, `id`, `chain`) and stop
+  after 4 hops, so linked rooms cannot feed back into each other. `op: "links"` lists them
+  and `op: "unlink"` removes one.
+- **Overlay**: `/gi-rooms` opens the rooms overlay in the TUI: pick a room, read its log,
+  and send from the input line — plain text posts a message; `p: topic | text` proposes;
+  `d: topic | text` adopts a decision; `g: participant level` / `x: participant` grant or
+  revoke (admin), `acl` shows/hides the ACL panel and `leave` leaves the room. In the room
+  list, `n` joins or creates a room (the first join creates it, creator admin).
+  `/gi-intercom` (or Alt+M) remains the session overlay.
+- **Attribution (`via`)**: `post`/`propose`/`decide` can carry `viaDevice`/`viaLabel` (CLI `--via-device`/`--via-label`, MCP `viaDevice`/`viaLabel`), stored as `entry.via = { device?, label? }` and shown as `via label/device`; self-asserted attribution, not authentication (`room-via-v1`).
+- **CLI JSON contract for hosts/daemons** (success/error shapes, exit codes, operator identity, pagination, federation limits): [`docs/rooms-cli-contract.md`](docs/rooms-cli-contract.md) ([Spanish](docs/rooms-cli-contract_es-ES.md)).
+- Same operations from MCP (`intercom_room`) and CLI (`gentle-intercom room …`, as the
+  operator session; `--name <operator>` is accepted on **every** room op and defaults to
+  `human`; `room links|link|unlink` with `--source-room`, `--kinds`, `--topics`).
+
 ### Ask timeouts and liveness
 
 | Timer | Runs in | Default | How to change it |
@@ -608,6 +674,8 @@ Only registered in sessions where `pi-subagents` supplied the required child bri
 **`cancel`** — Requests cancellation of a message previously sent by the current session. Queued messages are removed before injection; already-injected messages receive a visible cancellation request.
 
 **`status`** — Shows connection status, session ID, and total count of active sessions (including the current session).
+
+**`room`** — Multi-agent persistent room operations: `list`, `join`, `leave`, `post`, `propose`, `decide`, `read`, `grant`, `revoke`, `acl`, `link`, `unlink`, `links`, `outbox`, `flush`. With `host` (`<gatewaySessionId>@fed:<fingerprint>`) the op goes to a federated room's gateway (`join`, `post`, `propose`, `decide`, `read`). See [Rooms](#rooms-multi-agent-persistent).
 
 ## Keyboard Shortcuts
 
@@ -875,6 +943,7 @@ Use pi-messenger for multi-agent swarms working on a shared task. Use gentle-int
 ├── src/                       # all the code the package runs
 │   ├── index.ts               # Extension entry point (pi.extensions)
 │   ├── cli.ts                 # CLI and operator client (bin: cli.mjs)
+│   ├── rooms-federation.ts    # Federated room envelope, mirror and offline outbox
 │   ├── cli.mjs                # bin shim
 │   ├── mcp.ts                 # stdio MCP server for non-Pi hosts (bin: mcp.mjs)
 │   ├── mcp.mjs                # bin shim

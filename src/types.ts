@@ -1,6 +1,80 @@
 export const EXTENSION_BUS_FEATURE = "extension-bus-v1";
 export const EXACT_SEND_FEATURE = "exact-send-v1";
 export const ASK_DEFER_FEATURE = "ask-defer-v1";
+export const ROOMS_FEATURE = "rooms-v1";
+export const ROOM_LINKS_FEATURE = "room-links-v1";
+export const ROOM_VIA_FEATURE = "room-via-v1";
+
+export type RoomLevel = "read" | "comment" | "propose" | "decide" | "admin";
+
+export interface RoomAclEntry {
+  participant: string;
+  level: RoomLevel;
+}
+
+export type RoomEntryKind = "message" | "proposal" | "decision";
+
+/** Self-asserted origin metadata for an entry (display/provenance, not authentication). */
+export interface RoomVia {
+  device?: string;
+  label?: string;
+}
+
+export interface RoomLinkFilter {
+  kinds?: RoomEntryKind[];
+  topics?: string[];
+}
+
+/** A destination room forwards entries from `from` under this level and filter. */
+export interface RoomLink {
+  from: string;
+  level: RoomLevel;
+  filter?: RoomLinkFilter;
+}
+
+/** One immutable entry in a room log. */
+export interface RoomEntry {
+  seq: number;
+  id: string;
+  room: string;
+  kind: RoomEntryKind;
+  from: { id: string; name?: string };
+  ts: number;
+  text: string;
+  replyTo?: string;
+  topic?: string;
+  basis?: string[];
+  supersedes?: string;
+  attachments?: Attachment[];
+  noWake?: boolean;
+  /** Present on entries forwarded from another room: source room, entry id and the rooms traversed. */
+  origin?: { room: string; id: string; chain: string[] };
+  /** Optional attribution: which device and/or label the entry came through (self-asserted). */
+  via?: RoomVia;
+}
+
+export interface RoomInfo {
+  room: string;
+  members: number;
+  lastSeq: number;
+}
+
+/** What a client asks the broker to append to a room. */
+export interface RoomPostInput {
+  entryId: string;
+  kind: RoomEntryKind;
+  text: string;
+  replyTo?: string;
+  topic?: string;
+  basis?: string[];
+  supersedes?: string;
+  attachments?: Attachment[];
+  noWake?: boolean;
+  /** Admin-only relay: append as this participant (federated entries). */
+  onBehalfOf?: string;
+  /** Optional attribution: device and/or label the entry came through (self-asserted). */
+  via?: RoomVia;
+}
 /** Broker refused a register because another live process holds the session id. */
 export const SESSION_HELD_ERROR_CODE = "E_SESSION_HELD";
 
@@ -108,6 +182,8 @@ export interface Message {
     text: string;
     attachments?: Attachment[];
   };
+  /** Present on room notice messages delivered as inbox mail for offline participants. */
+  roomNotice?: { room: string; seq: number; kind: RoomEntryKind; entryId: string };
 }
 
 export interface MessageProvenance {
@@ -169,6 +245,13 @@ export type ClientMessage =
   | { type: "cancel_message"; messageId: string }
   | { type: "cancel_ask"; messageId: string }
   | { type: "defer_ask"; messageId: string; requestId: string }
+  | { type: "room_join"; requestId: string; room: string }
+  | { type: "room_leave"; requestId: string; room: string }
+  | { type: "room_post"; requestId: string; room: string; entry: RoomPostInput }
+  | { type: "room_read"; requestId: string; room: string; since?: number; limit?: number }
+  | { type: "room_list"; requestId: string }
+  | { type: "room_acl"; requestId: string; room: string; action: "list" | "grant" | "revoke"; participant?: string; level?: RoomLevel }
+  | { type: "room_links"; requestId: string; room: string; action: "list" | "set" | "remove"; from?: string; level?: RoomLevel; filter?: RoomLinkFilter }
   | { type: "presence"; name?: string; runtimeFallbackAlias?: boolean; status?: string; model?: string; contextPct?: number | null; contextTokens?: number | null; contextWindow?: number | null }
   | {
       type: "extension_publish";
@@ -200,6 +283,13 @@ export type BrokerMessage =
   | { type: "message_control"; from: SessionInfo; control: MessageControl }
   | { type: "ask_deferred"; messageId: string; fromSessionId: string }
   | { type: "ask_control_result"; requestId: string; action: "defer"; messageId: string; applied: boolean }
+  | { type: "room_ack"; requestId: string; room: string; ok: boolean; code?: string; reason?: string; seq?: number; entry?: RoomEntry }
+  | { type: "room_entry"; room: string; entry: RoomEntry }
+  | { type: "room_entries"; requestId: string; room: string; entries: RoomEntry[]; nextSeq: number }
+  | { type: "room_list_result"; requestId: string; rooms: RoomInfo[] }
+  | { type: "room_acl_result"; requestId: string; room: string; acl: RoomAclEntry[] }
+  | { type: "room_links_result"; requestId: string; room: string; links: RoomLink[] }
+  | { type: "room_error"; requestId: string; room?: string; code: string; reason: string }
   | { type: "extension_owner"; namespace: string; ownerId?: string; ownerEpoch?: string }
   | {
       type: "extension_message";
