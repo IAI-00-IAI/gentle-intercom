@@ -127,3 +127,18 @@ room, acl: [{ participant, level }] }`) and enrich the output client-side agains
   `<uuid>: read (no connected session; dead entry or offline session)`,
   `x@fed:ab12: read (federated)`, `#ops: comment (linked room)`,
   `typo: read (does not match a connected session or known operator)`.
+
+### Starting the broker from a companion daemon
+
+The CLI does not start the broker unless asked. For on-demand use:
+
+- `gentle-intercom ensure-broker --json [--timeout-ms <n>]` — calls the packaged
+  `spawnBrokerIfNeeded` with the loaded config (`brokerCommand`/`brokerArgs`,
+  `PI_CODING_AGENT_DIR`), waits up to `--timeout-ms` (default 5000) for the socket, and
+  prints `{"ok":true}` (exit 0) or `{"ok":false,"code":"E_TIMEOUT"|"E_CONNECTION","error":"..."}`
+  (exit 1). No session is registered; concurrent callers share the spawn lock.
+- `--ensure-broker` on any of `list`, `send`, `ask`, `inbox`, `tail`, `reply`, `room`
+  ensures the broker before connecting, with the same JSON error codes on failure.
+- `GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS` (integer ms >= 1000, default 5000) sets the
+  idle shutdown delay of the broker started with that environment. A broker already
+  running keeps its own delay.

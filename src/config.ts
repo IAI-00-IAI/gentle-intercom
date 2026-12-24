@@ -8,6 +8,8 @@ import { envRenamed } from "./env-compat.ts";
 
 const DEFAULT_ASK_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_ASK_WAIT_MS = 30 * 1000;
+const DEFAULT_BROKER_IDLE_SHUTDOWN_MS = 5000;
+const BROKER_IDLE_SHUTDOWN_MS_ENV = "GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS";
 const INTERCOM_SCOPE_ID_ENV = "GENTLE_INTERCOM_SCOPE_ID";
 const LEGACY_INTERCOM_SCOPE_ID_ENV = "PI_INTERCOM_SCOPE_ID";
 const ASK_TIMEOUT_MS_ENV = "GENTLE_INTERCOM_ASK_TIMEOUT_MS";
@@ -38,6 +40,25 @@ export function getAskWaitMs(): number {
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`${ASK_WAIT_MS_ENV} must be a positive integer number of milliseconds`);
+  }
+  return value;
+}
+
+/**
+ * How long the broker stays up with no connected sessions before shutting down.
+ *
+ * Default 5s. A client that spawns the broker on demand (e.g. a companion daemon) can
+ * set GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS to keep the broker alive between requests.
+ */
+export function getBrokerIdleShutdownMs(): number {
+  const raw = process.env[BROKER_IDLE_SHUTDOWN_MS_ENV];
+  if (raw === undefined || raw === "") {
+    return DEFAULT_BROKER_IDLE_SHUTDOWN_MS;
+  }
+
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1000) {
+    throw new Error(`${BROKER_IDLE_SHUTDOWN_MS_ENV} must be an integer number of milliseconds >= 1000`);
   }
   return value;
 }

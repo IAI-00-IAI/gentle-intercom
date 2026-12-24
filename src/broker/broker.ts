@@ -16,7 +16,7 @@ import {
   restrictIntercomRuntimeFile,
   type BrokerConnectTarget,
 } from "./paths.ts";
-import { getAskTimeoutMs } from "../config.ts";
+import { getAskTimeoutMs, getBrokerIdleShutdownMs } from "../config.ts";
 import { envRenamed } from "../env-compat.ts";
 import { sameCwd } from "../cwd.ts";
 import { ASK_DEFER_FEATURE, EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, ROOM_LINKS_FEATURE, ROOMS_FEATURE, ROOM_VIA_FEATURE, SESSION_HELD_ERROR_CODE } from "../types.ts";
@@ -375,6 +375,7 @@ class IntercomBroker {
   private lastLivenessSweepAt = Date.now();
   private shutdownTimer: NodeJS.Timeout | null = null;
   private readonly askTimeoutMs = getAskTimeoutMs();
+  private readonly brokerIdleShutdownMs = getBrokerIdleShutdownMs();
   private namespaceOwners = new Map<string, NamespaceOwner>();
   private nextOwnerOrder = 1;
   private extensionStateManager: ExtensionStateManager;
@@ -559,7 +560,7 @@ class IntercomBroker {
     return true;
   }
 
-  private scheduleShutdownCheck(delayMs = 5000): void {
+  private scheduleShutdownCheck(delayMs = this.brokerIdleShutdownMs): void {
     if (this.shutdownTimer) return;
 
     this.shutdownTimer = setTimeout(() => {

@@ -1057,3 +1057,78 @@ test("room acl --json adds resolved per entry and grant adds an additive warning
   assert.match(grantPayload.warning, /does not match any currently connected session/);
   assert.equal(grantPayload.acl.some((item: any) => item.participant === "typo-name" && item.resolved.status === "unknown"), true);
 });
+
+test("ensure-broker and --ensure-broker ensure the broker without opening a session and report JSON errors", async () => {
+  let connects = 0;
+  const baseClient = {
+    sessionId: "x",
+    async connect() { connects += 1; },
+    async listSessions() { return []; },
+    async disconnect() {},
+  } as any;
+
+  const out = new MemorySink();
+  let calls = 0;
+  const okCode = await runCli(["ensure-broker", "--json"], {
+    client: baseClient,
+    out,
+    err: new MemorySink(),
+    ensureBroker: async () => { calls += 1; },
+  });
+  assert.equal(okCode, 0);
+  assert.equal(calls, 1);
+  assert.equal(connects, 0, "ensure-broker does not register a session");
+  assert.deepEqual(JSON.parse(out.text()), { ok: true });
+
+  const timeoutOut = new MemorySink();
+  const timeoutCode = await runCli(["ensure-broker", "--json"], {
+    client: baseClient,
+    out: timeoutOut,
+    err: new MemorySink(),
+    ensureBroker: async () => { throw new Error("Broker failed to start within timeout"); },
+  });
+  assert.equal(timeoutCode, 1);
+  const timeoutPayload = JSON.parse(timeoutOut.text());
+  assert.equal(timeoutPayload.ok, false);
+  assert.equal(timeoutPayload.code, "E_TIMEOUT");
+  assert.match(timeoutPayload.error, /within timeout/);
+
+  const spawnOut = new MemorySink();
+  const spawnCode = await runCli(["ensure-broker", "--json"], {
+    client: baseClient,
+    out: spawnOut,
+    err: new MemorySink(),
+    ensureBroker: async () => { throw new Error("Failed to spawn intercom broker: ENOENT"); },
+  });
+  assert.equal(spawnCode, 1);
+  const spawnPayload = JSON.parse(spawnOut.text());
+  assert.equal(spawnPayload.ok, false);
+  assert.equal(spawnPayload.code, "E_CONNECTION");
+  assert.equal(connects, 0);
+
+  const order: string[] = [];
+  let ensureCalls = 0;
+  const roomClient = {
+    sessionId: "x",
+    async connect() { order.push("connect"); },
+    async listSessions() { return []; },
+    async disconnect() {},
+    async roomAcl() { return { kind: "acl", acl: [] }; },
+  } as any;
+  const roomCode = await runCli(["room", "acl", "design", "--json", "--ensure-broker"], {
+    client: roomClient,
+    out: new MemorySink(),
+    err: new MemorySink(),
+    ensureBroker: async () => { ensureCalls += 1; order.push("ensure"); },
+  });
+  assert.equal(roomCode, 0);
+  assert.equal(ensureCalls, 1);
+  assert.deepEqual(order, ["ensure", "connect"]);
+
+  const parsed = parseCliArgs(["ensure-broker", "--json", "--timeout-ms", "9000"]);
+  assert.equal(parsed.command, "ensure-broker");
+  assert.equal(parsed.json, true);
+  assert.equal(parsed.timeoutMs, 9000);
+  assert.throws(() => parseCliArgs(["ensure-broker", "--ensure-broker"]), /ensure-broker accepts only/);
+  assert.equal(parseCliArgs(["room", "acl", "design", "--ensure-broker"]).ensureBroker, true);
+});

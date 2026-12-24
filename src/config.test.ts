@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { getAskWaitMs, getConfigPath, loadConfig } from "./config.ts";
+import { getAskWaitMs, getBrokerIdleShutdownMs, getConfigPath, loadConfig } from "./config.ts";
 
 async function withAgentDir<T>(agentDir: string, fn: () => T | Promise<T>): Promise<T> {
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -214,5 +214,22 @@ test("loadConfig defaults toolExposure to direct and accepts deferred", async ()
     });
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("getBrokerIdleShutdownMs defaults to 5 seconds and reads GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS", () => {
+  const previous = process.env.GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS;
+  try {
+    delete process.env.GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS;
+    assert.equal(getBrokerIdleShutdownMs(), 5000);
+    process.env.GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS = "300000";
+    assert.equal(getBrokerIdleShutdownMs(), 300000);
+    for (const invalid of ["0", "500", "-1", "abc", "1.5"]) {
+      process.env.GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS = invalid;
+      assert.throws(() => getBrokerIdleShutdownMs(), /GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS must be an integer number of milliseconds >= 1000/);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS;
+    else process.env.GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS = previous;
   }
 });

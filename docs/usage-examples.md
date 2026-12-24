@@ -191,3 +191,24 @@ Exit codes: `0` success, `1` usage/connection/delivery failure, `2` ask timeout.
   seconds later; that is the 5 s send acknowledgement window, not a failure.
 - **`ask` gets no answer** — the receiver is busy, or an MCP host whose agent does
   not call `intercom_pending` in its loop; use `send` or `pending`.
+
+## Starting the broker when no session is running
+
+The broker exits 5 seconds after the last connected session leaves. Scripts and daemons
+running on a host with no live Pi sessions (e.g. a companion daemon serving `/api/rooms`)
+can start it on demand with the same spawner and config the extension uses:
+
+```bash
+gentle-intercom ensure-broker --json [--timeout-ms <n>]
+# {"ok":true} exit 0; on failure {"ok":false,"code":"E_TIMEOUT"|"E_CONNECTION","error":"..."} exit 1
+# no session is registered, so the broker is still idle right after
+
+gentle-intercom room acl design --ensure-broker --json
+# --ensure-broker works on list, send, ask, inbox, tail, reply and room:
+# it ensures the broker before connecting (default timeout 5000 ms)
+```
+
+To keep the broker alive between on-demand requests, set
+`GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS` (integer milliseconds >= 1000, default `5000`)
+in the environment of the call that starts it; the spawned broker inherits it. A broker
+already running keeps its own value (e.g. the 5 s default started by a Pi extension).

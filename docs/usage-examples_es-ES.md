@@ -194,3 +194,25 @@ Códigos de salida: `0` éxito, `1` fallo de uso/conexión/entrega, `2` timeout 
   fallo.
 - **`ask` no recibe respuesta** — el receptor está ocupado, o es un host MCP cuyo
   agente no llama a `intercom_pending` en su bucle; usa `send` o `pending`.
+
+## Arrancar el broker cuando no hay sesiones vivas
+
+El broker se apaga 5 segundos después de que se desconecta la última sesión. Los scripts
+y daemons en un host sin sesiones Pi vivas (p. ej. un daemon companion que sirve
+`/api/rooms`) pueden arrancarlo bajo demanda con el mismo spawner y configuración que la
+extensión:
+
+```bash
+gentle-intercom ensure-broker --json [--timeout-ms <n>]
+# {"ok":true} salida 0; si falla {"ok":false,"code":"E_TIMEOUT"|"E_CONNECTION","error":"..."} salida 1
+# no registra sesión, así que el broker sigue ocioso justo después
+
+gentle-intercom room acl design --ensure-broker --json
+# --ensure-broker vale en list, send, ask, inbox, tail, reply y room:
+# asegura el broker antes de conectar (timeout por defecto 5000 ms)
+```
+
+Para mantener el broker vivo entre peticiones bajo demanda, define
+`GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS` (milisegundos entero >= 1000, por defecto
+`5000`) en el entorno de la llamada que lo arranca; el broker lanzado lo hereda. Un broker
+ya vivo conserva su propio valor (p. ej. los 5 s por defecto si lo arrancó una extensión Pi).

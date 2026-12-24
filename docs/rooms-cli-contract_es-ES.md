@@ -128,3 +128,18 @@ acl: [{ participant, level }] }`) y enriquecen la salida en el cliente contra `l
   `<uuid>: read (no connected session; dead entry or offline session)`,
   `x@fed:ab12: read (federated)`, `#ops: comment (linked room)`,
   `typo: read (does not match a connected session or known operator)`.
+
+### Arrancar el broker desde un daemon companion
+
+La CLI no arranca el broker salvo que se lo pidan. Para uso bajo demanda:
+
+- `gentle-intercom ensure-broker --json [--timeout-ms <n>]` — llama al
+  `spawnBrokerIfNeeded` empaquetado con la config cargada (`brokerCommand`/`brokerArgs`,
+  `PI_CODING_AGENT_DIR`), espera al socket hasta `--timeout-ms` (por defecto 5000) e
+  imprime `{"ok":true}` (salida 0) o `{"ok":false,"code":"E_TIMEOUT"|"E_CONNECTION","error":"..."}`
+  (salida 1). No registra sesión; los llamadores concurrentes comparten el lock de spawn.
+- `--ensure-broker` en cualquiera de `list`, `send`, `ask`, `inbox`, `tail`, `reply`,
+  `room` asegura el broker antes de conectar, con los mismos códigos de error JSON.
+- `GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS` (entero ms >= 1000, por defecto 5000) fija el
+  apagado por inactividad del broker arrancado con ese entorno. Un broker ya vivo conserva
+  su propio retardo.

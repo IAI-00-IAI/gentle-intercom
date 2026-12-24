@@ -58,13 +58,12 @@ that matters before installing rather than after. The package derives from
 [pi-intercom](https://github.com/nicobailon/pi-intercom) by Nico Bailon under MIT, and that
 notice is kept unmodified in [LICENSE-MIT](./LICENSE-MIT).
 
-**En castellano:** [README_es-ES.md](./README_es-ES.md) cubre lo necesario para decidir e
-instalar. Las secciones de uso por debajo se mantienen en inglés, y esa asimetría está dicha en
-los dos ficheros en lugar de dejada a la deriva.
+**In Spanish:** [README_es-ES.md](./README_es-ES.md) is the complete Spanish version of this
+same document.
 
 ## Why
 
-Sometimes you're running multiple pi sessions — one researching, one executing, one reviewing. Pi-intercom lets you:
+Sometimes you're running multiple pi sessions — one researching, one executing, one reviewing. gentle-intercom lets you:
 
 - **User-driven orchestration** — Send context or findings from your research session to your execution session
 - **Agent collaboration** — An agent can reach out to another session when it needs help or wants to share results
@@ -72,7 +71,7 @@ Sometimes you're running multiple pi sessions — one researching, one executing
 
 Unlike pi-messenger (a shared chat room for multi-agent swarms), gentle-intercom is for targeted 1:1 communication where you pick the recipient.
 
-Pi-intercom also integrates well with [pi-subagents](https://github.com/nicobailon/pi-subagents): delegated child agents get a child-only `contact_supervisor` tool when `pi-subagents` supplies bridge metadata. Use `reason: "need_decision"` for blocking clarification, `reason: "interview_request"` for multiple structured supervisor answers, and `reason: "progress_update"` for meaningful plan-changing updates. Normal sessions only see the regular `intercom` tool.
+gentle-intercom also integrates well with [pi-subagents](https://github.com/nicobailon/pi-subagents): delegated child agents get a child-only `contact_supervisor` tool when `pi-subagents` supplies bridge metadata. Use `reason: "need_decision"` for blocking clarification, `reason: "interview_request"` for multiple structured supervisor answers, and `reason: "progress_update"` for meaningful plan-changing updates. Normal sessions only see the regular `intercom` tool.
 
 ## In One Minute
 
@@ -121,7 +120,7 @@ for this package      pin the tag, because the other end must be at the same min
 ```
 
 **A range and a branch are the same class: both let the code change without anyone deciding.**
-Measured 2026-12-11: `"pi-intercom": "^0.19.0"` froze an old copy and the fault took days to appear.
+Measured 2026-12-11: `"pi-intercom": "^0.19.0"` froze an old copy and the fault took days to appear (it was published as `pi-intercom` then).
 Here it is sharper: correlation needs **both** ends at 0.20.3 or newer, so two machines can each
 be at "the latest" and still disagree — and neither can see why the ask fails.
 
@@ -738,7 +737,7 @@ Custom broker commands are trusted local configuration: anyone who can edit this
 }
 ```
 
-Pi-intercom publishes live session status automatically. Sessions register as `idle`, switch to `thinking` while the agent is running, show `tool:<name>` during tool execution, and return to `idle` on agent completion. If `status` is set in config, it is appended as context instead of replacing the lifecycle status.
+gentle-intercom publishes live session status automatically. Sessions register as `idle`, switch to `thinking` while the agent is running, show `tool:<name>` during tool execution, and return to `idle` on agent completion. If `status` is set in config, it is appended as context instead of replacing the lifecycle status.
 
 Set `GENTLE_INTERCOM_SCOPE_ID` before starting Pi to opt a session into an opaque broker routing scope. The value is trimmed. Empty values are treated as unscoped. A scoped session can list, address by full ID, name, ID prefix, or cwd, receive presence and session lifecycle events, recover queued mailbox messages, and use extension-channel owner, publish, and state traffic only with sessions that registered the exact same scope. Scoped sessions and unscoped sessions do not cross this boundary. Existing unscoped behavior is unchanged when the variable is not set.
 
@@ -987,7 +986,7 @@ range:
 ```
 
 **A range silently changes which code runs.** Measured 2026-12-11: `"pi-intercom":
-"^0.19.0"` in an agent's `package.json` made `npm install` fetch a published copy from
+"^0.19.0"` (published as `pi-intercom` then) in an agent's `package.json` made `npm install` fetch a published copy from
 before a runtime-path change, and freeze it. Two processes then loaded two versions of
 `broker/paths.ts`, computed two different socket paths, and each saw only the sessions on
 its own broker -- with no error anywhere, and both rosters correct from where they were

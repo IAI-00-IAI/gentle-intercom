@@ -141,7 +141,7 @@ function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
-export async function spawnBrokerIfNeeded(brokerCommand: string, brokerArgs: string[]): Promise<void> {
+export async function spawnBrokerIfNeeded(brokerCommand: string, brokerArgs: string[], timeoutMs = 5000): Promise<void> {
   ensureIntercomRuntimeDir(INTERCOM_DIR);
 
   if (await isBrokerRunning()) {
@@ -150,7 +150,7 @@ export async function spawnBrokerIfNeeded(brokerCommand: string, brokerArgs: str
 
   const ownsLock = acquireSpawnLock();
   if (!ownsLock) {
-    await waitForBroker();
+    await waitForBroker(timeoutMs);
     return;
   }
 
@@ -199,7 +199,7 @@ export async function spawnBrokerIfNeeded(brokerCommand: string, brokerArgs: str
 
       child.once("error", onError);
       child.once("close", onExit);
-      waitForBroker().then(() => {
+      waitForBroker(timeoutMs).then(() => {
         cleanup();
         resolve();
       }, (error) => {

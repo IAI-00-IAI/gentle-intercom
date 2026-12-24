@@ -26,6 +26,7 @@ import { IntercomClient, type RoomReply } from "./broker/client.ts";
 import { buildRoomEnvelope, listOutbox, removeOutbox } from "./rooms-federation.ts";
 import { resolveRoomAcl, roomAclAnnotation, roomAclGrantWarning, type RoomAclResolved } from "./rooms-acl.ts";
 import { loadConfig } from "./config.ts";
+import { spawnBrokerIfNeeded } from "./broker/spawn.ts";
 import {
   parseRelayEnvelope,
   relayMessage,
@@ -62,7 +63,12 @@ export const CLI_USAGE = `usage: gentle-intercom <list|send|ask> [--to <name|ses
                              links <room> | link <room> --source-room <from> --level <l> [--kinds a,b] [--topics x,y] | unlink <room> --source-room <from>
                              outbox [<room>] | flush [<room>]
                         --name is valid on every room op (default "human")
-                        post/propose/decide accept [--via-device <d>] [--via-label <l>] (entry attribution)`;
+                        post/propose/decide accept [--via-device <d>] [--via-label <l>] (entry attribution)
+       gentle-intercom ensure-broker [--json] [--timeout-ms <n>]
+                        start the local broker if needed, without opening a session
+       --ensure-broker on list, send, ask, inbox, tail, reply and room starts the broker
+                        before connecting
+                        (GENTLE_INTERCOM_BROKER_IDLE_SHUTDOWN_MS extends the broker idle lifetime)`;
 
 /**
  * How long the CLI waits for a reply, before giving up.
@@ -86,7 +92,7 @@ export const OPERATOR_NAME_ENV = "GENTLE_INTERCOM_OPERATOR_NAME";
 const OPERATOR_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
 export interface CliOptions {
-  command: "list" | "send" | "ask" | "relay" | "inbox" | "tail" | "reply" | "room";
+  command: "list" | "send" | "ask" | "relay" | "inbox" | "tail" | "reply" | "room" | "ensure-broker";
   roomOp: string | null;
   room: string | null;
   topic: string | null;
@@ -109,6 +115,8 @@ export interface CliOptions {
   name: string;
   json: boolean;
   noWake: boolean;
+  /** Start the broker (if absent) before connecting, for commands that talk to it. */
+  ensureBroker: boolean;
   /** `inbox`: how long to stay connected waiting for the broker's mailbox flush. */
   waitMs: number;
   /** `tail`: stop after this many seconds; null runs until a stop signal. */
@@ -129,6 +137,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     name: "pi-intercom-cli",
     json: false,
     noWake: false,
+    ensureBroker: false,
     waitMs: 500,
     seconds: null,
     id: null,
@@ -151,10 +160,36 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
 
   const [command, ...rest] = argv;
   if (command !== "list" && command !== "send" && command !== "ask" && command !== "relay"
-    && command !== "inbox" && command !== "tail" && command !== "reply" && command !== "room") {
+    && command !== "inbox" && command !== "tail" && command !== "reply" && command !== "room"
+    && command !== "ensure-broker") {
     throw new CliUsageError(`unknown command: ${String(command)}\n${CLI_USAGE}`);
   }
   opts.command = command;
+
+  if (command === "ensure-broker") {
+    let i = 0;
+    while (i < rest.length) {
+      const arg = rest[i]!;
+      if (arg === "--json") {
+        opts.json = true;
+        i += 1;
+        continue;
+      }
+      if (arg === "--timeout-ms") {
+        const value = rest[i + 1];
+        if (value === undefined) throw new CliUsageError(`missing value for --timeout-ms\n${CLI_USAGE}`);
+        const parsed = Number(value);
+        if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(parsed) || parsed <= 0) {
+          throw new CliUsageError(`invalid --timeout-ms value: ${value}`);
+        }
+        opts.timeoutMs = parsed;
+        i += 2;
+        continue;
+      }
+      throw new CliUsageError(`ensure-broker accepts only --json and --timeout-ms <n>\n${CLI_USAGE}`);
+    }
+    return opts;
+  }
 
   if (command === "relay"
     && (rest.filter((arg) => arg === "--envelope-stdin").length !== 1
@@ -195,6 +230,10 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     }
     if (arg === "--no-wake") {
       opts.noWake = true;
+      continue;
+    }
+    if (arg === "--ensure-broker") {
+      opts.ensureBroker = true;
       continue;
     }
     const value = restArgs[i + 1];
@@ -357,6 +396,8 @@ export interface CliDeps {
    * tested against a live peer is a roster tested sometimes.
    */
   listFederatedPeers?: () => Promise<readonly FederatedPeerRow[]>;
+  /** Starts the broker if needed; injectable so tests observe the call without spawning. */
+  ensureBroker?: (timeoutMs: number) => Promise<void>;
   machineName?: string;
   /**
    * How `tail` waits to be stopped. Injectable so a test can stop it without sending a
@@ -537,6 +578,37 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
       undefined,
       error instanceof CliUsageError ? "E_USAGE" : "E_INVALID",
     );
+  }
+
+  const ensureBrokerFn = deps.ensureBroker ?? ((timeoutMs: number) => {
+    const config = loadConfig();
+    return spawnBrokerIfNeeded(config.brokerCommand, config.brokerArgs, timeoutMs);
+  });
+  const reportEnsureBrokerFailure = (prefix: string, error: unknown): number => {
+    const message = error instanceof Error ? error.message : String(error);
+    return reportFailure(
+      `${prefix}${message}`,
+      1,
+      undefined,
+      /within timeout/i.test(message) ? "E_TIMEOUT" : "E_CONNECTION",
+    );
+  };
+  if (opts.command === "ensure-broker") {
+    try {
+      await ensureBrokerFn(opts.timeoutMs);
+    } catch (error) {
+      return reportEnsureBrokerFailure("", error);
+    }
+    if (opts.json) out.write(`${JSON.stringify({ ok: true })}\n`);
+    else out.write("broker ready\n");
+    return 0;
+  }
+  if (opts.ensureBroker) {
+    try {
+      await ensureBrokerFn(opts.timeoutMs);
+    } catch (error) {
+      return reportEnsureBrokerFailure("cannot ensure the local intercom broker: ", error);
+    }
   }
 
   // The operator commands are the human at the shell: the session name is also its
