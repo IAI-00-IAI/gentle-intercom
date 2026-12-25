@@ -4,6 +4,7 @@ export const ASK_DEFER_FEATURE = "ask-defer-v1";
 export const ROOMS_FEATURE = "rooms-v1";
 export const ROOM_LINKS_FEATURE = "room-links-v1";
 export const ROOM_VIA_FEATURE = "room-via-v1";
+export const ROOM_LINKS_OUTGOING_FEATURE = "room-links-outgoing-v1";
 
 export type RoomLevel = "read" | "comment" | "propose" | "decide" | "admin";
 
@@ -28,6 +29,13 @@ export interface RoomLinkFilter {
 /** A destination room forwards entries from `from` under this level and filter. */
 export interface RoomLink {
   from: string;
+  level: RoomLevel;
+  filter?: RoomLinkFilter;
+}
+
+/** A link leaving a room: the destination room that accepts entries from it. */
+export interface RoomOutgoingLink {
+  room: string;
   level: RoomLevel;
   filter?: RoomLinkFilter;
 }
@@ -251,7 +259,7 @@ export type ClientMessage =
   | { type: "room_read"; requestId: string; room: string; since?: number; limit?: number }
   | { type: "room_list"; requestId: string }
   | { type: "room_acl"; requestId: string; room: string; action: "list" | "grant" | "revoke"; participant?: string; level?: RoomLevel }
-  | { type: "room_links"; requestId: string; room: string; action: "list" | "set" | "remove"; from?: string; level?: RoomLevel; filter?: RoomLinkFilter }
+  | { type: "room_links"; requestId: string; room: string; action: "list" | "set" | "remove" | "outgoing"; from?: string; level?: RoomLevel; filter?: RoomLinkFilter }
   | { type: "presence"; name?: string; runtimeFallbackAlias?: boolean; status?: string; model?: string; contextPct?: number | null; contextTokens?: number | null; contextWindow?: number | null }
   | {
       type: "extension_publish";
@@ -288,7 +296,7 @@ export type BrokerMessage =
   | { type: "room_entries"; requestId: string; room: string; entries: RoomEntry[]; nextSeq: number }
   | { type: "room_list_result"; requestId: string; rooms: RoomInfo[] }
   | { type: "room_acl_result"; requestId: string; room: string; acl: RoomAclEntry[] }
-  | { type: "room_links_result"; requestId: string; room: string; links: RoomLink[] }
+  | { type: "room_links_result"; requestId: string; room: string; links: RoomLink[]; outgoing?: RoomOutgoingLink[] }
   | { type: "room_error"; requestId: string; room?: string; code: string; reason: string }
   | { type: "extension_owner"; namespace: string; ownerId?: string; ownerEpoch?: string }
   | {

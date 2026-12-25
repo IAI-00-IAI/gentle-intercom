@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   CLI_USAGE,
@@ -1131,4 +1132,101 @@ test("ensure-broker and --ensure-broker ensure the broker without opening a sess
   assert.equal(parsed.timeoutMs, 9000);
   assert.throws(() => parseCliArgs(["ensure-broker", "--ensure-broker"]), /ensure-broker accepts only/);
   assert.equal(parseCliArgs(["room", "acl", "design", "--ensure-broker"]).ensureBroker, true);
+});
+
+test("room links --outgoing prints outgoing links and rejects --outgoing with --host or other ops", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-cli-links-"));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  try {
+    const client = {
+      sessionId: "x",
+      async connect() {},
+      async disconnect() {},
+      async listSessions() { return []; },
+      async roomLinks(_room: string, action: string) {
+        assert.equal(action, "outgoing");
+        return { kind: "outgoing-links", links: [{ room: "dest", level: "decide" }, { room: "other", level: "comment", filter: { kinds: ["message"] } }] };
+      },
+    } as any;
+    const out = new MemorySink();
+    const code = await runCli(["room", "links", "src", "--outgoing", "--json"], { client, out, err: new MemorySink() });
+    assert.equal(code, 0, out.text());
+    assert.deepEqual(JSON.parse(out.text()), {
+      ok: true,
+      room: "src",
+      links: [{ room: "dest", level: "decide" }, { room: "other", level: "comment", filter: { kinds: ["message"] } }],
+    });
+
+    const textOut = new MemorySink();
+    const textCode = await runCli(["room", "links", "src", "--outgoing"], { client, out: textOut, err: new MemorySink() });
+    assert.equal(textCode, 0);
+    assert.match(textOut.text(), /#src -> #dest decide/);
+    assert.match(textOut.text(), /#src -> #other comment \{"kinds":\["message"\]\}/);
+
+    const hostOut = new MemorySink();
+    const hostCode = await runCli(["room", "links", "src", "--outgoing", "--host", "gw@fed:abcd1234", "--json"], { client, out: hostOut, err: new MemorySink() });
+    assert.equal(hostCode, 1);
+    assert.equal(JSON.parse(hostOut.text()).code, "E_USAGE");
+    assert.match(JSON.parse(hostOut.text()).error, /outgoing links are local only/);
+
+    assert.throws(() => parseCliArgs(["room", "acl", "src", "--outgoing"]), /--outgoing is only valid for room links/);
+    assert.throws(() => parseCliArgs(["list", "--outgoing"]), /only valid for room operations/);
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("room post --attachments-file reads and validates the JSON array before sending", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-cli-attach-"));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  try {
+    const good = join(dir, "good.json");
+    writeFileSync(good, JSON.stringify([{ type: "file", name: "notes.md", content: "hola" }]));
+    const invalid = join(dir, "invalid.json");
+    writeFileSync(invalid, JSON.stringify([{ type: "image", name: "x", content: "" }]));
+    const broken = join(dir, "broken.json");
+    writeFileSync(broken, "{not json");
+
+    let posted: { room: string; entry: any } | null = null;
+    const client = {
+      sessionId: "x",
+      async connect() {},
+      async disconnect() {},
+      async listSessions() { return []; },
+      async roomPost(room: string, entry: any) {
+        posted = { room, entry };
+        return { kind: "ack", ok: true, seq: 1, entry: { id: entry.entryId, seq: 1, kind: entry.kind, text: entry.text, room, from: { id: "x" }, ts: 1, attachments: entry.attachments } };
+      },
+    } as any;
+    const out = new MemorySink();
+    const code = await runCli(["room", "post", "design", "--text", "mira", "--attachments-file", good, "--json"], { client, out, err: new MemorySink() });
+    assert.equal(code, 0, out.text());
+    assert.deepEqual(posted?.entry.attachments, [{ type: "file", name: "notes.md", content: "hola" }]);
+    assert.deepEqual(JSON.parse(out.text()).entry.attachments, [{ type: "file", name: "notes.md", content: "hola" }]);
+
+    for (const path of [invalid, broken, join(dir, "missing.json")]) {
+      posted = null;
+      const errOut = new MemorySink();
+      const errCode = await runCli(["room", "post", "design", "--text", "x", "--attachments-file", path, "--json"], { client, out: errOut, err: new MemorySink() });
+      assert.equal(errCode, 1);
+      assert.equal(JSON.parse(errOut.text()).code, "E_ROOM_INVALID");
+      assert.equal(posted, null, "nothing is sent when attachments are invalid");
+    }
+
+    const hostOut = new MemorySink();
+    const hostCode = await runCli(["room", "post", "design", "--text", "x", "--attachments-file", good, "--host", "gw@fed:abcd1234", "--json"], { client, out: hostOut, err: new MemorySink() });
+    assert.equal(hostCode, 1);
+    assert.equal(JSON.parse(hostOut.text()).code, "E_USAGE");
+    assert.match(JSON.parse(hostOut.text()).error, /attachments are not supported in federated rooms yet/);
+
+    assert.throws(() => parseCliArgs(["room", "acl", "design", "--attachments-file", good]), /--attachments-file is only valid for room post\/propose\/decide/);
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

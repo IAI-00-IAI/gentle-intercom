@@ -213,3 +213,25 @@ test("gateway replies nothing when the daemon prefix carries no origin session",
   const replies = await run({ kind: "request", room: "", requestId: "r1", op: "list" }, state, { fingerprintPrefix: "6f6285b6" });
   assert.equal(replies.length, 0);
 });
+
+test("gateway refuses federated entries that carry attachments", async () => {
+  const state: FakeState = {
+    acl: { design: [{ participant: "companion@fed:6f6285b6", level: "comment" }] },
+    links: [],
+    posts: [],
+    linkCalls: [],
+    aclCalls: [],
+    sessions: [],
+  };
+  const [refused] = await run({
+    kind: "request",
+    room: "design",
+    requestId: "r1",
+    op: "post",
+    entry: { entryId: "e1", kind: "message", text: "hi", attachments: [{ type: "file", name: "a", content: "x" }] },
+  }, state);
+  assert.equal(refused?.ok, false);
+  assert.equal(refused?.code, "E_ROOM_INVALID");
+  assert.match(String(refused?.reason), /attachments are not supported in federated rooms yet/);
+  assert.equal(state.posts.length, 0);
+});

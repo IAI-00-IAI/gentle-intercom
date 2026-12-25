@@ -191,3 +191,24 @@ waits for the gateway result: confirmed `ok:true` → removed, `sent`; definitiv
 refusal `ok:false` → removed, `refused`; delivery failure/timeout → kept in the outbox.
 JSON: `{ok:true, sent, kept, refused}`; exit 0 when `kept==0`, 1 otherwise (JSON still
 valid).
+
+### Outgoing links
+
+`room links <room> --outgoing [--json]` lists the local rooms this room forwards into:
+JSON `{ok:true, room, links:[{room:"<destination>", level, filter?}]}` (sorted by
+destination), text `#<room> -> #<destination> <level>` (plus the filter JSON when set).
+Without `--outgoing` the output stays the incoming links `[{from, level, filter?}]`.
+`--outgoing` is local only: with `--host` the CLI exits 1 with `E_USAGE` ("outgoing links
+are local only"). Removing an outgoing link is the existing destination-side unlink:
+`room links <destination> --source-room <room>`.
+
+### Attachments on entries
+
+`room post|propose|decide --attachments-file <path>` reads a JSON array of `Attachment`
+(`{type:"file"|"snippet"|"context", name, content, language?, sha256?}`); `--text` is still
+required. Validation (same caps as the broker): at most 5 attachments, `content` ≤ 64 KiB
+(65536 UTF-8 bytes) each, total ≤ 200 KiB (204800 bytes), `name` 1–200 chars, `language`
+≤ 64 chars, `sha256` 64 hex chars. Invalid file/JSON/shape exits 1 with
+`{ok:false, code:"E_ROOM_INVALID", error}` before anything is sent. With `--host` it exits 1
+with `E_USAGE` ("attachments are not supported in federated rooms yet"). The stored entry
+carries `attachments` in `room_read` and in the `entry` of the ack JSON.

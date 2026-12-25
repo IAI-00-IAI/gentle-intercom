@@ -140,8 +140,16 @@ Ops: `list`, `join`, `leave`, `post`, `propose`, `decide`, `read`, `grant`, `rev
   The link's ordered level decides which kinds cross (`message` needs `comment`, `proposal`
   needs `propose`, `decision` needs `decide`), and `kinds`/`topics` filter further. Forwarded
   entries keep the same entry id (dedupe), carry `origin` (`room`, `id`, `chain`) and stop
-  after 4 hops. `links` lists them and `unlink` removes one. Every link op needs admin,
-  including listing; otherwise `E_ROOM_FORBIDDEN`.
+  after 4 hops. `links` lists them and `unlink` removes one; `op: "outgoing"` (CLI
+  `room links <room> --outgoing`, capability `room-links-outgoing-v1`, local only — with
+  `--host` it is `E_USAGE`) lists the local rooms this room forwards into. Every link op
+  needs admin of the source room, including listing; otherwise `E_ROOM_FORBIDDEN`.
+- **Attachments on entries**: `post`/`propose`/`decide` take text attachments — CLI
+  `--attachments-file <path>` (JSON array of `{type: "file"|"snippet"|"context", name,
+  content, language?, sha256?}`; `--text` stays required) or `attachments` on the tool. Caps:
+  5 attachments, `content` ≤ 64 KiB each, ≤ 200 KiB total, `name` 1-200 chars, `language` ≤
+  64, `sha256` 64 hex; bad input is `E_ROOM_INVALID` before sending. The entry carries
+  `attachments`. Federated rooms (`--host`) reject them (`E_USAGE`).
 - **Federated rooms go through a gateway, from the CLI and the Pi tool alike.** A room lives
   in the broker of its hosting machine; remote members reach it through a **gateway** session
   (`<gatewaySessionId>@fed:<fp8>`) that must be a live Pi gateway session and an **admin** of

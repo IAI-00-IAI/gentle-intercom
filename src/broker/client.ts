@@ -6,7 +6,7 @@ import { getBrokerConnectTarget, type BrokerConnectTarget } from "./paths.ts";
 import { isMessage, isMessageControl, isMessageReceipt, isSessionInfo } from "./protocol.ts";
 import { getIntercomScopeId } from "../config.ts";
 import { envRenamed } from "../env-compat.ts";
-import { ASK_DEFER_FEATURE, EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, ROOM_LINKS_FEATURE, ROOMS_FEATURE, SESSION_HELD_ERROR_CODE, type DeliveryDetails } from "../types.ts";
+import { ASK_DEFER_FEATURE, EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, ROOM_LINKS_FEATURE, ROOM_LINKS_OUTGOING_FEATURE, ROOMS_FEATURE, SESSION_HELD_ERROR_CODE, type DeliveryDetails } from "../types.ts";
 import type {
   Attachment,
   BrokerMessage,
@@ -22,6 +22,7 @@ import type {
   RoomLevel,
   RoomLink,
   RoomLinkFilter,
+  RoomOutgoingLink,
   RoomPostInput,
   SessionInfo,
   SessionHolder,
@@ -34,6 +35,7 @@ export type RoomReply =
   | { kind: "list"; rooms: RoomInfo[] }
   | { kind: "acl"; acl: RoomAclEntry[] }
   | { kind: "links"; links: RoomLink[] }
+  | { kind: "outgoing-links"; links: RoomOutgoingLink[] }
   | { kind: "error"; code: string; reason: string };
 
 interface SendOptions {
@@ -543,6 +545,10 @@ export class IntercomClient extends EventEmitter {
         if (typeof brokerMessage.requestId !== "string" || typeof brokerMessage.room !== "string" || !Array.isArray(brokerMessage.links)) {
           throw new Error("Invalid room_links_result");
         }
+        if (Array.isArray(brokerMessage.outgoing)) {
+          this.resolveRoom(brokerMessage.requestId, { kind: "outgoing-links", links: brokerMessage.outgoing as RoomOutgoingLink[] });
+          break;
+        }
         this.resolveRoom(brokerMessage.requestId, { kind: "links", links: brokerMessage.links as RoomLink[] });
         break;
       }
@@ -1008,7 +1014,7 @@ export class IntercomClient extends EventEmitter {
     });
   }
 
-  roomLinks(room: string, action: "list" | "set" | "remove", options: { from?: string; level?: RoomLevel; filter?: RoomLinkFilter } = {}): Promise<RoomReply> {
+  roomLinks(room: string, action: "list" | "set" | "remove" | "outgoing", options: { from?: string; level?: RoomLevel; filter?: RoomLinkFilter } = {}): Promise<RoomReply> {
     // Links arrived after rooms-v1 existed: an older broker advertises rooms-v1 and would
     // treat the room_links frame as an unknown client message and drop the socket.
     if (!this.supportsFeature(ROOM_LINKS_FEATURE)) {
@@ -1016,6 +1022,13 @@ export class IntercomClient extends EventEmitter {
         kind: "error",
         code: "E_ROOM_LINKS_UNSUPPORTED",
         reason: "Connected broker does not support room-links-v1",
+      });
+    }
+    if (action === "outgoing" && !this.supportsFeature(ROOM_LINKS_OUTGOING_FEATURE)) {
+      return Promise.resolve({
+        kind: "error",
+        code: "E_ROOM_LINKS_UNSUPPORTED",
+        reason: "Connected broker does not support room-links-outgoing-v1",
       });
     }
     return this.roomRequest({

@@ -413,6 +413,22 @@ tiene `read` o superior; lectura/escritura conservan sus niveles; `acl`, `grant`
 no). Los gateways viejos ignoran ops desconocidas, así que la CLI informa `E_ROOM_TIMEOUT`
 si no llega resultado.
 
+**Enlaces salientes (`room-links-outgoing-v1`).** `room_links` acepta la acción extra
+`outgoing` (mismo frame `room_links_result`, ahora con array `outgoing` opcional y
+`links: []`): un admin de la sala origen recibe todas las salas locales del scope cuyos
+`links` contienen una entrada con `from == <room>`, como `[{room, level, filter?}]` ordenado
+por sala. Los clientes exigen que el broker anuncie `room-links-outgoing-v1`; un broker
+viejo responde `E_ROOM_INVALID` y el cliente se niega localmente con
+`E_ROOM_LINKS_UNSUPPORTED`.
+
+**Adjuntos en entradas.** `room_post` acepta `attachments: Attachment[]` (`type` en
+`file|snippet|context`, `name` 1–200 caracteres, `content` cadena inline, `language`
+opcional ≤ 64 caracteres y `sha256` 64 hex) validados por el broker: máximo 5 adjuntos,
+`content` ≤ 64 KiB (65536 bytes UTF-8) cada uno y total ≤ 200 KiB (204800 bytes); cualquier
+otra cosa es `E_ROOM_INVALID`. Los adjuntos válidos se guardan en la entrada y se devuelven
+en `room_read` y en la entrada del `room_ack`. El gateway rechaza entradas federadas con
+`attachments` con `E_ROOM_INVALID` (el sobre federado está limitado a 32 KiB).
+
 
 **Fan-out y avisos.** Además de los miembros unidos (que reciben `room_entry` si anunciaron
 `rooms-v1`), el broker añade destinatarios derivados del log:

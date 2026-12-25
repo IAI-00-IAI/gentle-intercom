@@ -81,22 +81,22 @@ Cada sesión de pi que tiene `gentle-intercom` cargado y habilitado se conecta a
 
 ## Instalación
 
-**En npm y en el repositorio.** `gentle-intercom` está publicado en npm — última `0.21.1`, con
+**En npm y en el repositorio.** `gentle-intercom` está publicado en npm — última `0.21.2`, con
 procedencia (provenance) mediante trusted publishing — así que hay dos caminos, y una regla
 que evita que los dos envejezcan mal.
 
 **Dentro de un agente de gentle-shell** — la extensión y su skill, donde el shell las busca:
 
 ```bash
-gentle-shell install npm:gentle-intercom@0.21.1
+gentle-shell install npm:gentle-intercom@0.21.2
 ```
 
-`gentle-shell` reenvía `install` a `pi install`, así que `pi install npm:gentle-intercom@0.21.1`
+`gentle-shell` reenvía `install` a `pi install`, así que `pi install npm:gentle-intercom@0.21.2`
 es el mismo comando desde un Pi sin shell. Desde el repositorio, en cambio, fijando la
 etiqueta:
 
 ```bash
-gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.21.1
+gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.21.2
 ```
 
 En cualquiera de los dos casos añade el paquete a `settings.json`; el skill llega como
@@ -105,10 +105,10 @@ En cualquiera de los dos casos añade el paquete a `settings.json`; el skill lle
 **En las dependencias de un proyecto** — para un árbol que lo incorpore:
 
 ```bash
-npm install gentle-intercom@0.21.1
+npm install gentle-intercom@0.21.2
 ```
 
-O desde el repositorio: `npm install github:IAI-00-IAI/gentle-intercom#v0.21.1`.
+O desde el repositorio: `npm install github:IAI-00-IAI/gentle-intercom#v0.21.2`.
 
 **Dos gramáticas, y no son intercambiables:** `git:host/ruta@ref` para el instalador de Pi,
 `host/ruta#ref` para npm a secas — y, al instalar desde el registro a través de Pi,
@@ -133,7 +133,7 @@ cada una en «lo último» y aun así no coincidir — y ninguna puede ver por q
 **Una versión escrita dentro de un documento caduca por diseño, y ésta caducó: decía `v0.20.0`
 cuando ya estaba la `v0.20.3`, y copiarla instalaba una build sin la dirección de vuelta, sin el
 skill que nombra `@fed:` y sin el `ask` asíncrono.** Las líneas de arriba están fijadas a
-`0.21.1`; antes de copiarlas, lee la actual con `npm view gentle-intercom version`. **Fija una
+`0.21.2`; antes de copiarlas, lee la actual con `npm view gentle-intercom version`. **Fija una
 etiqueta o una versión; una rama que se mueve es un paquete cuya versión no dice nada.**
 
 **Licencia: AGPL-3.0.** Es copyleft fuerte, y algunas organizaciones no pueden adoptar una
@@ -440,6 +440,7 @@ intercom({ action: "room", op: "grant", room: "design", participant: "worker", l
 - **Salas como interlocutoras (enlaces)**: una sala de destino puede reenviar entradas de otra: `intercom({ action: "room", op: "link", room: "target", sourceRoom: "source", level: "decide", kinds: ["decision"], topics: ["codec"] })` (admin del destino). El nivel ordenado del enlace decide qué tipos cruzan (`message` necesita `comment`, `proposal` necesita `propose`, `decision` necesita `decide`); `kinds`/`topics` opcionales filtran más. Las entradas reenviadas conservan el mismo id de entrada (dedupe), llevan `origin` (`room`, `id`, `chain`) y se detienen tras 4 saltos, así que las salas enlazadas no pueden realimentarse entre sí. `op: "links"` las lista y `op: "unlink"` quita una.
 - **Superposición**: `/gi-rooms` abre la superposición de salas en la TUI: elige una sala, lee su registro y envía desde la línea de entrada — texto plano publica un mensaje; `p: tema | texto` propone; `d: tema | texto` adopta una decisión; `g: participante nivel` / `x: participante` conceden o revocan (admin), `acl` muestra/oculta el panel de ACL y `leave` sale de la sala. En la lista de salas, `n` se une o crea una (el primer join la crea, quien la crea es admin). `/gi-intercom` (o Alt+M) sigue siendo la superposición de sesiones.
 - **Atribución (`via`)**: `post`/`propose`/`decide` pueden llevar `viaDevice`/`viaLabel` (CLI `--via-device`/`--via-label`, MCP `viaDevice`/`viaLabel`), guardado como `entry.via = { device?, label? }` y mostrado como `via label/device`; atribución autoafirmada, no autenticación (`room-via-v1`).
+- **Enlaces salientes y adjuntos**: `op: "outgoing"` (CLI `room links <sala> --outgoing`, capacidad `room-links-outgoing-v1`, sólo local — con `--host` es `E_USAGE`) lista las salas locales a las que esta sala reenvía, con el mismo requisito de admin. `post`/`propose`/`decide` aceptan adjuntos de texto — `--attachments-file <ruta>` en la CLI (array JSON de `{type: "file"|"snippet"|"context", name, content, language?, sha256?}`; `--text` sigue siendo obligatorio) o `attachments` en la tool. Topes: máximo 5 adjuntos, `content` ≤ 64 KiB (65536 bytes UTF-8) cada uno y ≤ 200 KiB (204800 bytes) en total, `name` 1-200 caracteres, `language` ≤ 64 caracteres, `sha256` 64 hex; un fichero o forma inválidos salen con código 1 y `E_ROOM_INVALID` antes de enviar nada. La entrada lleva `attachments` en `room read` y en el ack. Las salas federadas (`--host`) rechazan adjuntos (`E_USAGE`).
 - **Contrato JSON de la CLI para hosts/daemons** (formas de éxito/error, códigos de salida, identidad de operador, paginación, límites de federación): [`docs/rooms-cli-contract_es-ES.md`](docs/rooms-cli-contract_es-ES.md) ([inglés](docs/rooms-cli-contract.md)).
 - Las mismas operaciones desde MCP (`intercom_room`) y CLI (`gentle-intercom room …`, como la sesión operadora; `--name <operador>` se acepta en **cada** operación de sala y por defecto es `human`; `room links|link|unlink` con `--source-room`, `--kinds`, `--topics`).
 - **Las salas federadas van por una pasarela**: `room` con `--host <gatewaySessionId>@fed:<fp8>` (CLI y la herramienta `intercom` de Pi) envía la operación a una sesión pasarela que sea admin de la ACL de la sala; `--as <origen>` nombra la identidad remota (por defecto `companion`, o `GENTLE_INTERCOM_FEDERATED_ORIGIN`) y `--wait-ms <n>` acota la espera (por defecto 5000). `list`, `read`, `post`/`propose`/`decide`, `acl`/`grant`/`revoke` y `links`/`link`/`unlink` son aditivas dentro del protocolo v1; una pasarela inalcanzable responde `E_ROOM_TIMEOUT`/en cola y `room flush --host` envía el buzón de salida. Detalles: [`docs/rooms-cli-contract_es-ES.md`](docs/rooms-cli-contract_es-ES.md) y [`docs/protocol_es-ES.md`](docs/protocol_es-ES.md).

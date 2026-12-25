@@ -190,3 +190,24 @@ opcional) envía cada sobre encolado con su `origin` registrado (o `--as`/defaul
 resultado del gateway: `ok:true` confirmado → se quita, `sent`; rechazo definitivo
 `ok:false` → se quita, `refused`; fallo de entrega/timeout → queda en la cola. JSON:
 `{ok:true, sent, kept, refused}`; salida 0 si `kept==0`, 1 si no (JSON igualmente válido).
+
+### Enlaces salientes
+
+`room links <room> --outgoing [--json]` lista las salas locales a las que esta sala
+reenvía: JSON `{ok:true, room, links:[{room:"<destino>", level, filter?}]}` (ordenado por
+destino), texto `#<room> -> #<destino> <level>` (más el filtro JSON si existe). Sin
+`--outgoing` la salida sigue siendo los enlaces entrantes `[{from, level, filter?}]`.
+`--outgoing` es sólo local: con `--host` la CLI sale con código 1 y `E_USAGE` ("outgoing
+links are local only"). Quitar un enlace saliente es el unlink existente en el destino:
+`room links <destino> --source-room <sala>`.
+
+### Adjuntos en entradas
+
+`room post|propose|decide --attachments-file <ruta>` lee un array JSON de `Attachment`
+(`{type:"file"|"snippet"|"context", name, content, language?, sha256?}`); `--text` sigue
+siendo obligatorio. Validación (mismos topes que el broker): máximo 5 adjuntos, `content`
+≤ 64 KiB (65536 bytes UTF-8) cada uno, total ≤ 200 KiB (204800 bytes), `name` 1–200
+caracteres, `language` ≤ 64 caracteres, `sha256` 64 hex. Fichero/JSON/forma inválidos
+salen con código 1 y `{ok:false, code:"E_ROOM_INVALID", error}` antes de enviar nada. Con
+`--host` sale con código 1 y `E_USAGE` ("attachments are not supported in federated rooms
+yet"). La entrada guardada lleva `attachments` en `room_read` y en el `entry` del ack JSON.

@@ -20,12 +20,14 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { getIntercomDirPath } from "./broker/paths.ts";
 import { IntercomClient, type RoomReply } from "./broker/client.ts";
 import { appendOutbox, buildRoomEnvelope, listOutbox, loadRemoteRooms, recordRemoteEntry, removeOutbox, saveRemoteRooms, type RoomEnvelope } from "./rooms-federation.ts";
 import { FEDERATED_WAIT_MS_DEFAULT, FEDERATED_WAIT_MS_MAX, isSafeFederatedSessionId, resolveFederatedOrigin, runFederatedRoomCommand, waitForFederatedResult, type FederatedInboxMessage } from "./rooms-federated-cli.ts";
 import { resolveRoomAcl, roomAclAnnotation, roomAclGrantWarning, type RoomAclResolved } from "./rooms-acl.ts";
+import { validateRoomAttachments } from "./rooms-attachments.ts";
 import { loadConfig } from "./config.ts";
 import { spawnBrokerIfNeeded } from "./broker/spawn.ts";
 import {
@@ -47,7 +49,7 @@ import {
   type FederatedSession,
   type FederatedTarget,
 } from "./federated-transport.ts";
-import type { CrossMachineProvenance, Message, RoomPostInput, SessionInfo, SessionRegistration } from "./types.ts";
+import type { Attachment, CrossMachineProvenance, Message, RoomPostInput, SessionInfo, SessionRegistration } from "./types.ts";
 
 export const CLI_USAGE = `usage: gentle-intercom <list|send|ask> [--to <name|session-id>] [--text <message>]
                         [--timeout-ms <n>] [--no-wake] [--name <session-name>] [--json]
@@ -61,10 +63,12 @@ export const CLI_USAGE = `usage: gentle-intercom <list|send|ask> [--to <name|ses
                              propose <room> --topic <t> --text <m> | decide <room> --text <m> [--topic <t>] [--reply-to <id>] [--basis <ids>] [--supersedes <id>]
                              read <room> [--since <seq>] [--limit <n>] | acl <room>
                              grant <room> --participant <p> --level <l> | revoke <room> --participant <p>
-                             links <room> | link <room> --source-room <from> --level <l> [--kinds a,b] [--topics x,y] | unlink <room> --source-room <from>
+                             links <room> [--outgoing] | link <room> --source-room <from> --level <l> [--kinds a,b] [--topics x,y] | unlink <room> --source-room <from>
                              outbox [<room>] | flush [<room>]
                         --name is valid on every room op (default "human")
                         post/propose/decide accept [--via-device <d>] [--via-label <l>] (entry attribution)
+                        and --attachments-file <json array of Attachment> (local rooms only)
+                        room links --outgoing lists the local rooms this room forwards into
        gentle-intercom ensure-broker [--json] [--timeout-ms <n>]
                         start the local broker if needed, without opening a session
        --ensure-broker on list, send, ask, inbox, tail, reply and room starts the broker
@@ -124,6 +128,10 @@ export interface CliOptions {
   as: string | null;
   /** True when --wait-ms was passed explicitly. */
   waitMsExplicit: boolean;
+  /** `room links`: list the outgoing links of the room instead of the incoming ones. */
+  outgoing: boolean;
+  /** `room post|propose|decide`: JSON file with an Attachment[] to store on the entry. */
+  attachmentsFile: string | null;
   /** `inbox`: how long to stay connected waiting for the broker's mailbox flush. */
   waitMs: number;
   /** `tail`: stop after this many seconds; null runs until a stop signal. */
@@ -148,6 +156,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     host: null,
     as: null,
     waitMsExplicit: false,
+    outgoing: false,
+    attachmentsFile: null,
     waitMs: 500,
     seconds: null,
     id: null,
@@ -246,6 +256,10 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       opts.ensureBroker = true;
       continue;
     }
+    if (arg === "--outgoing") {
+      opts.outgoing = true;
+      continue;
+    }
     const value = restArgs[i + 1];
     if (value === undefined) {
       throw new CliUsageError(`missing value for ${arg}\n${CLI_USAGE}`);
@@ -268,6 +282,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       opts.host = value;
     } else if (arg === "--as") {
       opts.as = value;
+    } else if (arg === "--attachments-file") {
+      opts.attachmentsFile = value;
     } else if (arg === "--seconds") {
       const parsed = Number(value);
       if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(parsed)) {
@@ -359,6 +375,20 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       if ((roomOp === "link" || roomOp === "unlink") && !opts.sourceRoom) throw new CliUsageError(`room ${roomOp} needs --source-room\n${CLI_USAGE}`);
       if (roomOp === "link" && !opts.level) throw new CliUsageError(`room link needs --level\n${CLI_USAGE}`);
       const federatedOps = ["list", "join", "leave", "read", "post", "propose", "decide", "acl", "grant", "revoke", "links", "link", "unlink"];
+      if (opts.outgoing && roomOp !== "links") {
+        throw new CliUsageError(`--outgoing is only valid for room links\n${CLI_USAGE}`);
+      }
+      if (opts.outgoing && opts.host !== null) {
+        throw new CliUsageError(`outgoing links are local only\n${CLI_USAGE}`);
+      }
+      if (opts.attachmentsFile !== null) {
+        if (roomOp !== "post" && roomOp !== "propose" && roomOp !== "decide") {
+          throw new CliUsageError(`--attachments-file is only valid for room post/propose/decide\n${CLI_USAGE}`);
+        }
+        if (opts.host !== null) {
+          throw new CliUsageError(`attachments are not supported in federated rooms yet\n${CLI_USAGE}`);
+        }
+      }
       if (opts.host !== null) {
         if (!federatedOps.includes(roomOp ?? "")) {
           throw new CliUsageError(`--host is not valid for room ${roomOp}; valid: ${federatedOps.join(", ")}\n${CLI_USAGE}`);
@@ -398,6 +428,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   if (opts.command !== "room" && (opts.host !== null || opts.as !== null)) {
     throw new CliUsageError(`--host and --as are only valid for room operations\n${CLI_USAGE}`);
   }
+  if (opts.command !== "room" && (opts.outgoing || opts.attachmentsFile !== null)) {
+    throw new CliUsageError(`--outgoing and --attachments-file are only valid for room operations\n${CLI_USAGE}`);
+  }
 
   return opts;
 }
@@ -424,7 +457,7 @@ export interface CliClient {
   roomRead?(room: string, options?: { since?: number; limit?: number }): Promise<RoomReply>;
   roomList?(): Promise<RoomReply>;
   roomAcl?(room: string, action: "list" | "grant" | "revoke", options?: { participant?: string; level?: string }): Promise<RoomReply>;
-  roomLinks?(room: string, action: "list" | "set" | "remove", options?: { from?: string; level?: string; filter?: { kinds?: string[]; topics?: string[] } }): Promise<RoomReply>;
+  roomLinks?(room: string, action: "list" | "set" | "remove" | "outgoing", options?: { from?: string; level?: string; filter?: { kinds?: string[]; topics?: string[] } }): Promise<RoomReply>;
   disconnect(): Promise<void>;
 }
 
@@ -830,7 +863,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
           ...(opts.linkKinds ? { kinds: opts.linkKinds } : {}),
           ...(opts.linkTopics ? { topics: opts.linkTopics } : {}),
         };
-        reply = deps.client.roomLinks ? await deps.client.roomLinks(roomName, roomOp === "links" ? "list" : roomOp === "link" ? "set" : "remove", {
+        reply = deps.client.roomLinks ? await deps.client.roomLinks(roomName, roomOp === "links" ? (opts.outgoing ? "outgoing" : "list") : roomOp === "link" ? "set" : "remove", {
           ...(opts.sourceRoom ? { from: opts.sourceRoom } : {}),
           ...(opts.level ? { level: opts.level.trim().toLowerCase() } : {}),
           ...(Object.keys(filter).length > 0 ? { filter } : {}),
@@ -842,6 +875,36 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
         }) : unsupported;
       } else {
         const kind = roomOp === "post" ? "message" : roomOp === "propose" ? "proposal" : roomOp === "decide" ? "decision" : roomOp;
+        let attachments: Attachment[] | undefined;
+        if (opts.attachmentsFile !== null) {
+          let raw: string;
+          try {
+            raw = readFileSync(opts.attachmentsFile, "utf-8");
+          } catch (error) {
+            return reportFailure(
+              `cannot read attachments file ${opts.attachmentsFile}: ${error instanceof Error ? error.message : String(error)}`,
+              1,
+              undefined,
+              "E_ROOM_INVALID",
+            );
+          }
+          let parsedAttachments: unknown;
+          try {
+            parsedAttachments = JSON.parse(raw);
+          } catch (error) {
+            return reportFailure(
+              `attachments file ${opts.attachmentsFile} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+              1,
+              undefined,
+              "E_ROOM_INVALID",
+            );
+          }
+          const validated = validateRoomAttachments(parsedAttachments);
+          if (!validated.ok) {
+            return reportFailure(`invalid attachments: ${validated.reason}`, 1, undefined, "E_ROOM_INVALID");
+          }
+          attachments = validated.attachments;
+        }
         const entry: RoomPostInput = {
           entryId: randomUUID(),
           kind: kind as RoomPostInput["kind"],
@@ -852,6 +915,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
           ...(kind === "decision" && opts.supersedesEntry ? { supersedes: opts.supersedesEntry } : {}),
           ...(opts.viaDevice || opts.viaLabel ? { via: { ...(opts.viaDevice ? { device: opts.viaDevice } : {}), ...(opts.viaLabel ? { label: opts.viaLabel } : {}) } } : {}),
           ...(opts.noWake ? { noWake: true } : {}),
+          ...(attachments !== undefined ? { attachments } : {}),
         };
         reply = deps.client.roomPost ? await deps.client.roomPost(roomName, entry) : unsupported;
       }
@@ -902,6 +966,14 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
           out.write(`${JSON.stringify({ ok: true, room: roomName, links: reply.links }, null, 2)}\n`);
         } else {
           for (const link of reply.links) out.write(`#${link.from} -> ${link.level}${link.filter ? ` ${JSON.stringify(link.filter)}` : ""}\n`);
+        }
+        return 0;
+      }
+      if (reply.kind === "outgoing-links") {
+        if (opts.json) {
+          out.write(`${JSON.stringify({ ok: true, room: roomName, links: reply.links }, null, 2)}\n`);
+        } else {
+          for (const link of reply.links) out.write(`#${roomName} -> #${link.room} ${link.level}${link.filter ? ` ${JSON.stringify(link.filter)}` : ""}\n`);
         }
         return 0;
       }

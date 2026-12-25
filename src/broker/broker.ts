@@ -19,8 +19,9 @@ import {
 import { getAskTimeoutMs, getBrokerIdleShutdownMs } from "../config.ts";
 import { envRenamed } from "../env-compat.ts";
 import { sameCwd } from "../cwd.ts";
-import { ASK_DEFER_FEATURE, EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, ROOM_LINKS_FEATURE, ROOMS_FEATURE, ROOM_VIA_FEATURE, SESSION_HELD_ERROR_CODE } from "../types.ts";
-import type { ClientMessage, DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapability, MessageControl, MessageReceiptStatus, RoomAclEntry, RoomEntry, RoomInfo, RoomLevel, RoomLink, RoomLinkFilter, RoomVia } from "../types.ts";
+import { ASK_DEFER_FEATURE, EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, ROOM_LINKS_FEATURE, ROOM_LINKS_OUTGOING_FEATURE, ROOMS_FEATURE, ROOM_VIA_FEATURE, SESSION_HELD_ERROR_CODE } from "../types.ts";
+import { validateRoomAttachments } from "../rooms-attachments.ts";
+import type { ClientMessage, DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapability, MessageControl, MessageReceiptStatus, RoomAclEntry, RoomEntry, RoomInfo, RoomLevel, RoomLink, RoomLinkFilter, RoomOutgoingLink, RoomVia } from "../types.ts";
 import { ExtensionStateManager } from "./extension-state.ts";
 import { assertNoLiveBroker } from "./runtime-claim.ts";
 import { resolveHerdrLocations } from "../herdr-location.ts";
@@ -727,7 +728,7 @@ class IntercomBroker {
         writeMessage(socket, {
           type: "registered",
           sessionId: id,
-          features: [EXTENSION_BUS_FEATURE, EXACT_SEND_FEATURE, ASK_DEFER_FEATURE, ROOMS_FEATURE, ROOM_LINKS_FEATURE, ROOM_VIA_FEATURE],
+          features: [EXTENSION_BUS_FEATURE, EXACT_SEND_FEATURE, ASK_DEFER_FEATURE, ROOMS_FEATURE, ROOM_LINKS_FEATURE, ROOM_VIA_FEATURE, ROOM_LINKS_OUTGOING_FEATURE],
         });
         this.broadcast({ type: "session_joined", session: info }, key, scopeId);
 
@@ -1798,9 +1799,14 @@ class IntercomBroker {
           ack(requestId, roomName, false, { code: "E_ROOM_INVALID", reason: "basis must be an array of entry ids" });
           return;
         }
-        if (input.attachments !== undefined && !Array.isArray(input.attachments)) {
-          ack(requestId, roomName, false, { code: "E_ROOM_INVALID", reason: "attachments must be an array" });
-          return;
+        let roomAttachments: RoomEntry["attachments"];
+        if (input.attachments !== undefined) {
+          const validatedAttachments = validateRoomAttachments(input.attachments);
+          if (!validatedAttachments.ok) {
+            ack(requestId, roomName, false, { code: "E_ROOM_INVALID", reason: validatedAttachments.reason });
+            return;
+          }
+          roomAttachments = validatedAttachments.attachments;
         }
         const via = validateRoomVia(input.via);
         if (via === null) {
@@ -1878,7 +1884,7 @@ class IntercomBroker {
           ...(typeof input.topic === "string" ? { topic: input.topic } : {}),
           ...(Array.isArray(input.basis) ? { basis: [...input.basis] as string[] } : {}),
           ...(typeof input.supersedes === "string" ? { supersedes: input.supersedes } : {}),
-          ...(Array.isArray(input.attachments) ? { attachments: input.attachments as RoomEntry["attachments"] } : {}),
+          ...(roomAttachments !== undefined ? { attachments: roomAttachments } : {}),
           ...(via !== undefined ? { via } : {}),
           ...(input.noWake === true ? { noWake: true } : {}),
         };
@@ -2022,8 +2028,8 @@ class IntercomBroker {
 
       case "room_links": {
         const { requestId, room: roomName, action } = clientMessage;
-        if (typeof requestId !== "string" || !isRoomName(roomName) || (action !== "list" && action !== "set" && action !== "remove")) {
-          fail(typeof requestId === "string" ? requestId : "", undefined, "E_ROOM_INVALID", "room_links needs requestId, room and action list|set|remove");
+        if (typeof requestId !== "string" || !isRoomName(roomName) || (action !== "list" && action !== "set" && action !== "remove" && action !== "outgoing")) {
+          fail(typeof requestId === "string" ? requestId : "", undefined, "E_ROOM_INVALID", "room_links needs requestId, room and action list|set|remove|outgoing");
           return;
         }
         const room = this.loadRoom(scopeId, roomName);
@@ -2037,6 +2043,51 @@ class IntercomBroker {
         }
         if (action === "list") {
           writeMessage(socket, { type: "room_links_result", requestId, room: roomName, links: room.links });
+          return;
+        }
+        if (action === "outgoing") {
+          const outgoing: RoomOutgoingLink[] = [];
+          const names = new Set<string>();
+          for (const key of this.rooms.keys()) {
+            try {
+              const [entryScope, name] = JSON.parse(key) as [string | null, string];
+              if ((entryScope ?? null) === (scopeId ?? null)) names.add(name);
+            } catch {
+              // ignore an unreadable key
+            }
+          }
+          const dir = this.roomDir(scopeId);
+          if (existsSync(dir)) {
+            let files: string[] = [];
+            try {
+              files = readdirSync(dir);
+            } catch {
+              files = [];
+            }
+            for (const file of files) {
+              if (!file.endsWith(".links.json")) continue;
+              try {
+                names.add(decodeURIComponent(file.slice(0, -".links.json".length)));
+              } catch {
+                // an undecodable file name is not a room
+              }
+            }
+          }
+          for (const name of names) {
+            if (name === roomName) continue;
+            const destination = this.loadRoom(scopeId, name);
+            if (!destination) continue;
+            for (const link of destination.links) {
+              if (link.from !== roomName) continue;
+              outgoing.push({
+                room: name,
+                level: link.level,
+                ...(link.filter !== undefined ? { filter: link.filter } : {}),
+              });
+            }
+          }
+          outgoing.sort((a, b) => a.room.localeCompare(b.room));
+          writeMessage(socket, { type: "room_links_result", requestId, room: roomName, links: [], outgoing });
           return;
         }
         const from = clientMessage.from;

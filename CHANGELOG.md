@@ -4,6 +4,12 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-25
+
+### Highlights
+- Outgoing room links: `room links <room> --outgoing` (`op: "outgoing"`, capability `room-links-outgoing-v1`, admin of the source room, local only — `--host` answers `E_USAGE`) lists the local rooms this room forwards into.
+- Room attachments: `post|propose|decide --attachments-file <path>` (or `attachments` on the tool) takes text attachments (`file|snippet|context`, name/language/sha256); caps 5 attachments, 64 KiB each, 200 KiB total, validated by the CLI and the broker (`E_ROOM_INVALID`); the entry returns `attachments`; federated gateways reject attachments.
+
 ## [0.21.1] - 2026-12-24
 
 ### Highlights

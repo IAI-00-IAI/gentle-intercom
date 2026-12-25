@@ -208,6 +208,10 @@ export async function handleFederatedRoomRequest(
       await fail("E_ROOM_INVALID", "missing entry");
       return;
     }
+    if (envelope.entry.attachments !== undefined) {
+      await fail("E_ROOM_INVALID", "attachments are not supported in federated rooms yet");
+      return;
+    }
     const post = await client.roomPost(room, {
       ...envelope.entry,
       kind,

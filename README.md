@@ -79,21 +79,21 @@ Each pi session that has `gentle-intercom` loaded and enabled connects to a tiny
 
 ## Install
 
-**On npm and in the repository.** `gentle-intercom` is published on npm — latest `0.21.1`, with
+**On npm and in the repository.** `gentle-intercom` is published on npm — latest `0.21.2`, with
 provenance through trusted publishing — so there are two ways in, and one rule that keeps both of
 them from ageing badly. 
 
 **Into a gentle-shell agent** — the extension and its skill, where the shell looks for them:
 
 ```bash
-gentle-shell install npm:gentle-intercom@0.21.1
+gentle-shell install npm:gentle-intercom@0.21.2
 ```
 
-`gentle-shell` forwards `install` to `pi install`, so `pi install npm:gentle-intercom@0.21.1` is the
+`gentle-shell` forwards `install` to `pi install`, so `pi install npm:gentle-intercom@0.21.2` is the
 same command from a plain Pi. From the repository instead, pinned to a tag:
 
 ```bash
-gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.21.1
+gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.21.2
 ```
 
 Either way it adds the package to `settings.json`; the skill arrives as `skills/gentle-intercom/SKILL.md`.
@@ -101,10 +101,10 @@ Either way it adds the package to `settings.json`; the skill arrives as `skills/
 **Into a project's own dependencies** — for a tree that vendors it:
 
 ```bash
-npm install gentle-intercom@0.21.1
+npm install gentle-intercom@0.21.2
 ```
 
-Or from the repository: `npm install github:IAI-00-IAI/gentle-intercom#v0.21.1`.
+Or from the repository: `npm install github:IAI-00-IAI/gentle-intercom#v0.21.2`.
 
 **Two grammars, and they are not interchangeable:** `git:host/path@ref` for the Pi installer,
 `host/path#ref` for plain npm — and, when installing from the registry through Pi, `npm:pkg@version`.
@@ -126,7 +126,7 @@ be at "the latest" and still disagree — and neither can see why the ask fails.
 
 **A version written into a document goes stale by design, and this one did: it said `v0.20.0` while
 `v0.20.3` was out, and copying it installed a build without the return address, without the skill
-that names `@fed:`, and without the asynchronous ask.** The lines above are pinned to `0.21.1`;
+that names `@fed:`, and without the asynchronous ask.** The lines above are pinned to `0.21.2`;
 before copying them, read the current one with `npm view gentle-intercom version`. **Pin a tag or a
 version; a moving branch is a package whose version says nothing.**
 
@@ -467,7 +467,8 @@ intercom({ action: "room", op: "grant", room: "design", participant: "worker", l
   `propose`, `decision` needs `decide`); optional `kinds`/`topics` filter further. Forwarded
   entries keep the same entry id (dedupe), carry `origin` (`room`, `id`, `chain`) and stop
   after 4 hops, so linked rooms cannot feed back into each other. `op: "links"` lists them
-  and `op: "unlink"` removes one.
+  and `op: "unlink"` removes one. `op: "outgoing"` (CLI `room links <room> --outgoing`, capability `room-links-outgoing-v1`, local only — with `--host` it is `E_USAGE`) lists the local rooms this room forwards into, with the same admin requirement.
+- **Room attachments**: `post`/`propose`/`decide` accept text attachments — `--attachments-file <path>` on the CLI (a JSON array of `{type: "file"|"snippet"|"context", name, content, language?, sha256?}`; `--text` is still required) or `attachments` on the tool. Caps: at most 5 attachments, `content` ≤ 64 KiB (65536 UTF-8 bytes) each and ≤ 200 KiB (204800 bytes) total, `name` 1-200 chars, `language` ≤ 64 chars, `sha256` 64 hex chars; a bad file or shape exits 1 with `E_ROOM_INVALID` before anything is sent. The entry carries `attachments` on `room read` and in the ack. Federated rooms (`--host`) reject attachments (`E_USAGE`).
 - **Overlay**: `/gi-rooms` opens the rooms overlay in the TUI: pick a room, read its log,
   and send from the input line — plain text posts a message; `p: topic | text` proposes;
   `d: topic | text` adopts a decision; `g: participant level` / `x: participant` grant or
@@ -478,7 +479,7 @@ intercom({ action: "room", op: "grant", room: "design", participant: "worker", l
 - **CLI JSON contract for hosts/daemons** (success/error shapes, exit codes, operator identity, pagination, federation limits): [`docs/rooms-cli-contract.md`](docs/rooms-cli-contract.md) ([Spanish](docs/rooms-cli-contract_es-ES.md)).
 - Same operations from MCP (`intercom_room`) and CLI (`gentle-intercom room …`, as the
   operator session; `--name <operator>` is accepted on **every** room op and defaults to
-  `human`; `room links|link|unlink` with `--source-room`, `--kinds`, `--topics`).
+  `human`; `room links|link|unlink` with `--source-room`, `--kinds`, `--topics`, `--outgoing`; `--attachments-file <path>` on `post|propose|decide`).
 - **Federated rooms go through a gateway**: `room` with `--host <gatewaySessionId>@fed:<fp8>` (CLI and the Pi `intercom` tool) sends the operation to a gateway session that is an ACL admin of the room; `--as <origin>` names the remote identity (default `companion`, or `GENTLE_INTERCOM_FEDERATED_ORIGIN`) and `--wait-ms <n>` bounds the wait (default 5000). `list`, `read`, `post`/`propose`/`decide`, `acl`/`grant`/`revoke` and `links`/`link`/`unlink` are additive inside protocol v1; an unreachable gateway answers `E_ROOM_TIMEOUT`/queued and `room flush --host` sends the outbox. Details: [`docs/rooms-cli-contract.md`](docs/rooms-cli-contract.md) and [`docs/protocol.md`](docs/protocol.md).
 
 

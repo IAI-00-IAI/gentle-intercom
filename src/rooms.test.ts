@@ -587,3 +587,82 @@ test("offline participants get an inbox notice; connected non-rooms clients get 
     await stopBroker(broker);
   }
 });
+
+test("room links --outgoing lists the local rooms a room forwards into, admin only", async () => {
+  await withClients(["alice", "bob"], async ([alice, bob]) => {
+    assert.equal(alice.supportsFeature("room-links-outgoing-v1"), true, "the broker advertises room-links-outgoing-v1");
+    await alice.roomJoin("src");
+    await alice.roomJoin("z-dest");
+    await alice.roomJoin("a-dest");
+    await alice.roomAcl("src", "grant", { participant: "bob", level: "read" });
+
+    // Incoming links unchanged.
+    await alice.roomLinks("z-dest", "set", { from: "src", level: "decide" });
+    const incoming = await alice.roomLinks("z-dest", "list");
+    assert.deepEqual(incoming.kind === "links" && incoming.links, [{ from: "src", level: "decide" }]);
+
+    const outgoing = await alice.roomLinks("src", "outgoing");
+    assert.equal(outgoing.kind, "outgoing-links");
+    assert.deepEqual(outgoing.kind === "outgoing-links" && outgoing.links, [{ room: "z-dest", level: "decide" }]);
+
+    await alice.roomLinks("a-dest", "set", { from: "src", level: "comment", filter: { kinds: ["message"], topics: ["release"] } });
+    const sorted = await alice.roomLinks("src", "outgoing");
+    assert.deepEqual(sorted.kind === "outgoing-links" && sorted.links, [
+      { room: "a-dest", level: "comment", filter: { kinds: ["message"], topics: ["release"] } },
+      { room: "z-dest", level: "decide" },
+    ]);
+
+    // Non-admin of the source cannot list its outgoing links.
+    const denied = await bob.roomLinks("src", "outgoing");
+    assert.equal(denied.kind === "error" && denied.code, "E_ROOM_FORBIDDEN");
+
+    // Removing the incoming link on the destination removes it from outgoing.
+    await alice.roomLinks("z-dest", "remove", { from: "src" });
+    const after = await alice.roomLinks("src", "outgoing");
+    assert.deepEqual(after.kind === "outgoing-links" && after.links, [
+      { room: "a-dest", level: "comment", filter: { kinds: ["message"], topics: ["release"] } },
+    ]);
+  });
+});
+
+test("room entries store validated attachments and refuse invalid ones without advancing seq", async () => {
+  await withClients(["alice"], async ([alice]) => {
+    await alice.roomJoin("attach");
+    const attachment = { type: "file" as const, name: "notes.md", content: "hola", sha256: "a".repeat(64) };
+    const posted = await alice.roomPost("attach", {
+      entryId: "att-1",
+      kind: "message",
+      text: "con adjunto",
+      attachments: [attachment],
+    });
+    assert.equal(posted.kind === "ack" && posted.ok, true);
+    assert.equal(posted.kind === "ack" && posted.entry?.seq, 1);
+    assert.deepEqual(posted.kind === "ack" && posted.entry?.attachments, [attachment]);
+
+    const read = await alice.roomRead("attach");
+    assert.equal(read.kind, "entries");
+    assert.deepEqual(read.kind === "entries" && read.entries[0]?.attachments, [attachment]);
+
+    const tooMany = await alice.roomPost("attach", {
+      entryId: "att-2",
+      kind: "message",
+      text: "seis",
+      attachments: Array.from({ length: 6 }, (_, i) => ({ type: "file", name: `f${i}`, content: "x" })),
+    });
+    assert.equal(tooMany.kind === "ack" && tooMany.ok, false);
+    assert.equal(tooMany.kind === "ack" && tooMany.code, "E_ROOM_INVALID");
+
+    const tooBig = await alice.roomPost("attach", {
+      entryId: "att-3",
+      kind: "message",
+      text: "enorme",
+      attachments: [{ type: "file", name: "big", content: "x".repeat(65537) }],
+    });
+    assert.equal(tooBig.kind === "ack" && tooBig.ok, false);
+    assert.equal(tooBig.kind === "ack" && tooBig.code, "E_ROOM_INVALID");
+
+    const after = await alice.roomRead("attach");
+    assert.equal(after.kind === "entries" && after.entries.length, 1, "refused posts leave the log untouched");
+    assert.equal(after.kind === "entries" && after.nextSeq, 1);
+  });
+});

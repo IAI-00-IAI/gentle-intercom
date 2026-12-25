@@ -404,6 +404,22 @@ above; read/write keep their levels; `acl`, `grant`, `revoke`, `links`, `link` a
 require the remote identity to be `admin` too (`E_ROOM_FORBIDDEN` otherwise). Old gateways
 ignore unknown ops, so the CLI reports `E_ROOM_TIMEOUT` when no result arrives.
 
+**Outgoing links (`room-links-outgoing-v1`).** `room_links` accepts the extra action
+`outgoing` (same `room_links_result` frame, now with an optional `outgoing` array and
+`links: []`): an admin of the source room gets every local room of the scope whose `links`
+contain an entry with `from == <room>`, as `[{room, level, filter?}]` sorted by room.
+Clients gate the action on the broker advertising `room-links-outgoing-v1`; an older
+broker answers `E_ROOM_INVALID` and the client refuses locally with
+`E_ROOM_LINKS_UNSUPPORTED`.
+
+**Entry attachments.** `room_post` accepts `attachments: Attachment[]` (`type` in
+`file|snippet|context`, `name` 1–200 chars, `content` inline string, optional `language`
+≤ 64 chars and `sha256` 64 hex chars) validated by the broker: at most 5 attachments,
+each `content` ≤ 64 KiB (65536 UTF-8 bytes) and total content ≤ 200 KiB (204800 bytes);
+anything else is `E_ROOM_INVALID`. Valid attachments are stored on the entry and returned
+by `room_read` and in the `room_ack` entry. Federated entries with `attachments` are
+refused by the gateway with `E_ROOM_INVALID` (the federated envelope is capped at 32 KiB).
+
 
 **Fan-out and notices.** Besides the joined members (who receive `room_entry` if they
 advertised `rooms-v1`), the broker adds recipients derived from the log:
