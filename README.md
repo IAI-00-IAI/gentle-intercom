@@ -79,21 +79,21 @@ Each pi session that has `gentle-intercom` loaded and enabled connects to a tiny
 
 ## Install
 
-**On npm and in the repository.** `gentle-intercom` is published on npm — latest `0.21.2`, with
+**On npm and in the repository.** `gentle-intercom` is published on npm — latest `0.21.3`, with
 provenance through trusted publishing — so there are two ways in, and one rule that keeps both of
 them from ageing badly. 
 
 **Into a gentle-shell agent** — the extension and its skill, where the shell looks for them:
 
 ```bash
-gentle-shell install npm:gentle-intercom@0.21.2
+gentle-shell install npm:gentle-intercom@0.21.3
 ```
 
-`gentle-shell` forwards `install` to `pi install`, so `pi install npm:gentle-intercom@0.21.2` is the
+`gentle-shell` forwards `install` to `pi install`, so `pi install npm:gentle-intercom@0.21.3` is the
 same command from a plain Pi. From the repository instead, pinned to a tag:
 
 ```bash
-gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.21.2
+gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.21.3
 ```
 
 Either way it adds the package to `settings.json`; the skill arrives as `skills/gentle-intercom/SKILL.md`.
@@ -101,10 +101,10 @@ Either way it adds the package to `settings.json`; the skill arrives as `skills/
 **Into a project's own dependencies** — for a tree that vendors it:
 
 ```bash
-npm install gentle-intercom@0.21.2
+npm install gentle-intercom@0.21.3
 ```
 
-Or from the repository: `npm install github:IAI-00-IAI/gentle-intercom#v0.21.2`.
+Or from the repository: `npm install github:IAI-00-IAI/gentle-intercom#v0.21.3`.
 
 **Two grammars, and they are not interchangeable:** `git:host/path@ref` for the Pi installer,
 `host/path#ref` for plain npm — and, when installing from the registry through Pi, `npm:pkg@version`.
@@ -126,7 +126,7 @@ be at "the latest" and still disagree — and neither can see why the ask fails.
 
 **A version written into a document goes stale by design, and this one did: it said `v0.20.0` while
 `v0.20.3` was out, and copying it installed a build without the return address, without the skill
-that names `@fed:`, and without the asynchronous ask.** The lines above are pinned to `0.21.2`;
+that names `@fed:`, and without the asynchronous ask.** The lines above are pinned to `0.21.3`;
 before copying them, read the current one with `npm view gentle-intercom version`. **Pin a tag or a
 version; a moving branch is a package whose version says nothing.**
 
@@ -481,6 +481,7 @@ intercom({ action: "room", op: "grant", room: "design", participant: "worker", l
   operator session; `--name <operator>` is accepted on **every** room op and defaults to
   `human`; `room links|link|unlink` with `--source-room`, `--kinds`, `--topics`, `--outgoing`; `--attachments-file <path>` on `post|propose|decide`).
 - **Federated rooms go through a gateway**: `room` with `--host <gatewaySessionId>@fed:<fp8>` (CLI and the Pi `intercom` tool) sends the operation to a gateway session that is an ACL admin of the room; `--as <origin>` names the remote identity (default `companion`, or `GENTLE_INTERCOM_FEDERATED_ORIGIN`) and `--wait-ms <n>` bounds the wait (default 5000). `list`, `read`, `post`/`propose`/`decide`, `acl`/`grant`/`revoke` and `links`/`link`/`unlink` are additive inside protocol v1; an unreachable gateway answers `E_ROOM_TIMEOUT`/queued and `room flush --host` sends the outbox. Details: [`docs/rooms-cli-contract.md`](docs/rooms-cli-contract.md) and [`docs/protocol.md`](docs/protocol.md).
+- **Daemon gateway without a Pi session**: `gentle-intercom room gateway-apply --remote-participant <sessionId>@fed:<fp8> --name <gateway-operator> [--envelope-file <path>]` runs one room envelope (JSON on stdin or file) through the local broker with the same parser, op/level table and `onBehalfOf` as the Pi gateway, so a host daemon with no Pi can act as gateway. It prints one JSON object: on success `{ok: true, result, replicates}` (`result` and each `replicates[].envelope` carry `"gentleIntercomRoom": 1`), on failure `{ok: false, code, error}` with `E_NOT_ROOM_ENVELOPE`, `E_ROOM_INVALID`, `E_USAGE`, `E_ROOM_UNSUPPORTED` or `E_CONNECTION`.
 
 
 ### Ask timeouts and liveness

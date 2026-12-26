@@ -37,3 +37,19 @@ rooms-remote.json mirror; flush confirms via gateway.
   (8 clarification points: raw inbox text, peer full fingerprint/fromSession, gateway fp8
   allowlist grant, --as, HTTP mapping, gateway not configured, flush shape, mirror/poller).
   Companion side delivered at da7e977 (merged af6b5e5). Branch feat/rooms-federated from d70896d.
+
+- L2 (2026-12-25, F5): Ricardo approved the daemon gateway (F5) with `intercomGatewayMode`
+  (`pi|daemon|auto`) and `intercomGatewayOperator` (default `companion`); CODY implements the
+  companion side. gentle-intercom provides `room gateway-apply` (parser/ops/levels/onBehalfOf
+  reused from `rooms-federation-gateway.ts`), reading one envelope on stdin or
+  `--envelope-file`, taking the daemon-verified origin as `--remote-participant` (or
+  `--from-session` + `--fingerprint`), executing as `--name <gateway operator>` and printing
+  `{ok:true, result, replicates}` or `{ok:false, code, error}`. Transport stays
+  `/federation/sessions/{virtual}/prompt`; undelivered gateway responses are the daemon's
+  own queue, not `rooms-outbox`.
+
+- L3 (2026-12-26): CODY's live F5 test found `gateway-apply` printed `result` without the
+  `gentleIntercomRoom:1` marker (the Pi extension adds it with `buildRoomEnvelope` at send
+  time), so a consumer's `parseRoomEnvelope` ignored it and timed out. Fixed on
+  `fix/gateway-apply-envelope-marker`: `result` and `replicates[].envelope` both carry the
+  marker; tests parse both back with `parseRoomEnvelope`.

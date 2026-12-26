@@ -123,14 +123,67 @@ test("does not confidently choose between duplicate Pi session identities", asyn
   });
 });
 
+test("falls back to the pane id when the snapshot carries no agent_session at all", async () => {
+  // No pane carries agent_session: Herdr without its Pi integration installed.
+  const snapshotData = {
+    snapshot: {
+      panes: [
+        { pane_id: "pane-1", tab_id: "tab-1", workspace_id: "workspace-1" },
+        { pane_id: "pane-2", tab_id: "tab-1", workspace_id: "workspace-1" },
+      ],
+      tabs: [{ tab_id: "tab-1", workspace_id: "workspace-1", label: "API" }],
+      workspaces: [{ workspace_id: "workspace-1", label: "Platform" }],
+    },
+  };
+  const hosted = session("hosted", "pane-1");
+  const [resolved] = await resolveHerdrLocations([hosted], {
+    client: client([{ ok: true, data: snapshotData }]),
+    sessionPaths: new Map([[hosted.id, "/sessions/hosted.jsonl"]]),
+  });
+  assert.equal(resolved!.herdrLocation?.status, "current");
+  if (resolved!.herdrLocation?.status === "current") {
+    assert.equal(resolved!.herdrLocation.paneId, "pane-1");
+    assert.equal(resolved!.herdrLocation.workspace.label, "Platform");
+  }
+
+  // When other panes DO report sessions but this session's path is absent, the absence
+  // is meaningful and the location stays unavailable.
+  const partial = {
+    snapshot: {
+      panes: [
+        { pane_id: "pane-1", tab_id: "tab-1", workspace_id: "workspace-1" },
+        { pane_id: "pane-2", tab_id: "tab-1", workspace_id: "workspace-1", agent_session: { kind: "path", source: "herdr:pi", value: "/sessions/other.jsonl" } },
+      ],
+      tabs: [{ tab_id: "tab-1", workspace_id: "workspace-1", label: "API" }],
+      workspaces: [{ workspace_id: "workspace-1", label: "Platform" }],
+    },
+  };
+  const [missing] = await resolveHerdrLocations([hosted], {
+    client: client([{ ok: true, data: partial }]),
+    sessionPaths: new Map([[hosted.id, "/sessions/hosted.jsonl"]]),
+  });
+  assert.equal(missing!.herdrLocation?.status, "unavailable");
+  if (missing!.herdrLocation?.status === "unavailable") {
+    assert.equal(missing!.herdrLocation.reason, "pane_missing");
+  }
+});
+
 test("matches the live Herdr snapshot contract when running under Herdr", {
   skip: !process.env.HERDR_ENV || !process.env.HERDR_PANE_ID,
-}, async () => {
+}, async (t) => {
   const paneId = process.env.HERDR_PANE_ID!;
   const liveClient = createHerdrClient();
   const initial = await liveClient.run<{ snapshot?: { panes?: Array<{ pane_id?: string; agent_session?: { kind?: string; source?: string; value?: string } }> } }>(["api", "snapshot"]);
   assert.equal(initial.ok, true, JSON.stringify(initial));
   if (!initial.ok) return;
+  // Herdr only reports agent_session for panes whose agent integration is installed
+  // (`herdr integration status` -> pi). Without it no pane carries the field, so this
+  // environment cannot exercise the live contract; say why instead of failing on it.
+  const reportsAnyAgentSession = initial.data.snapshot?.panes?.some((pane) => pane.agent_session !== undefined) ?? false;
+  if (!reportsAnyAgentSession) {
+    t.skip("live Herdr snapshot carries no agent_session (Herdr Pi integration not installed); the contract needs that integration");
+    return;
+  }
   const livePane = initial.data.snapshot?.panes?.find((pane) => pane.pane_id === paneId);
   const sessionPath = livePane?.agent_session?.kind === "path" && livePane.agent_session.source === "herdr:pi"
     ? livePane.agent_session.value

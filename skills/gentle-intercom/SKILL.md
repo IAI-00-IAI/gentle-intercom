@@ -92,7 +92,7 @@ intercom({ action: "room", op: "leave", room: "design" })
 ```
 
 Ops: `list`, `join`, `leave`, `post`, `propose`, `decide`, `read`, `grant`, `revoke`, `acl`,
-`link`, `unlink`, `links`, `outbox`, `flush`.
+`link`, `unlink`, `links`, `outbox`, `flush`. `room gateway-apply` is not a room op for people: it is the host-daemon helper that runs one federated room envelope through the local broker (same parser, levels and `onBehalfOf` as the Pi gateway), printing `{ok:true, result, replicates}` (both marked `gentleIntercomRoom: 1`) or `{ok:false, code, error}`; see `docs/rooms-cli-contract.md`.
 
 - **Entries are immutable.** `message` is debate and arguments (optional `replyTo`); `proposal`
   is a candidate decision (optional `topic`); `decision` is adopted (`topic`, `replyTo`,

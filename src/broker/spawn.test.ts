@@ -115,10 +115,9 @@ test("spawnBrokerIfNeeded includes stderr from default broker startup failures",
     // Every module `spawn.ts` imports at load time has to be here: the copy is closed,
       // so a module missing from this list fails as ERR_MODULE_NOT_FOUND rather than as
       // the startup failure this test is about. `process-identity.ts` was missing before
-      // capability negotiation existed; `capabilities.ts` joined when spawn began reading
-      // what a peer announces; `env-compat.ts` joined when paths.ts began reading the
-      // renamed environment variables.
-      for (const fileName of ["spawn.ts", "framing.ts", "paths.ts", "process-identity.ts", "capabilities.ts"]) {
+      // capability negotiation existed; `env-compat.ts` joined when paths.ts began
+      // reading the renamed environment variables.
+      for (const fileName of ["spawn.ts", "framing.ts", "paths.ts", "process-identity.ts"]) {
       cpSync(path.join(sourceDir, fileName), path.join(brokerDir, fileName));
     }
     cpSync(path.join(sourceDir, "..", "env-compat.ts"), path.join(extensionDir, "src", "env-compat.ts"));
@@ -148,4 +147,22 @@ test("isBrokerHealthOkMessage requires the intercom protocol marker", () => {
   assert.equal(isBrokerHealthOkMessage({ type: "health_ok", requestId: "req-1" }, "req-1"), false);
   assert.equal(isBrokerHealthOkMessage({ type: "health_ok", requestId: "req-2", protocol: "pi-intercom", version: 1 }, "req-1"), false);
   assert.equal(isBrokerHealthOkMessage("ok", "req-1"), false);
+});
+
+test("a peer that announces no capabilities predates them, and is not refused", () => {
+  const health = { type: "health_ok", requestId: "req-1", protocol: "pi-intercom", version: 1 };
+  assert.equal(
+    isBrokerHealthOkMessage(health, "req-1"),
+    true,
+    "a peer without the field must still be recognised: silence is not incompatibility",
+  );
+});
+
+test("a newer version from a peer is not refused by equality", () => {
+  const health = { type: "health_ok", requestId: "req-1", protocol: "pi-intercom", version: 2, capabilities: ["wake"] };
+  assert.equal(
+    isBrokerHealthOkMessage(health, "req-1"),
+    true,
+    "a future peer must be able to say hello; what it may do is negotiated through features",
+  );
 });

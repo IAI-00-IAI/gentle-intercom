@@ -154,8 +154,15 @@ async function resolveTuiLocations(sessions: SessionInfo[], options: LocationOpt
     // the terminal across moves. Older clients fall back to a direct pane-id
     // lookup and explicitly become unavailable after a move.
     const sessionPath = options.sessionPaths?.get(session.id);
+    // When the snapshot carries no agent_session on any pane (Herdr without its Pi
+    // integration installed, or a Herdr that stopped reporting it), the session path
+    // cannot match anything: fall back to the launch pane id rather than declaring a
+    // live pane missing. If some panes do report sessions and this one does not, the
+    // absence is meaningful and stays pane_missing.
     const pane = sessionPath
-      ? panesBySessionPath.get(sessionPath)
+      ? (panesBySessionPath.has(sessionPath)
+        ? panesBySessionPath.get(sessionPath)
+        : (panesBySessionPath.size === 0 ? panesById.get(paneId) : undefined))
       : panesById.get(paneId);
     if (pane === null) {
       return { ...session, herdrLocation: unavailable(paneId, "invalid_response", "Multiple Herdr panes advertise the same Pi session identity.") };

@@ -28,6 +28,7 @@ import { appendOutbox, buildRoomEnvelope, listOutbox, loadRemoteRooms, recordRem
 import { FEDERATED_WAIT_MS_DEFAULT, FEDERATED_WAIT_MS_MAX, isSafeFederatedSessionId, resolveFederatedOrigin, runFederatedRoomCommand, waitForFederatedResult, type FederatedInboxMessage } from "./rooms-federated-cli.ts";
 import { resolveRoomAcl, roomAclAnnotation, roomAclGrantWarning, type RoomAclResolved } from "./rooms-acl.ts";
 import { validateRoomAttachments } from "./rooms-attachments.ts";
+import { DEFAULT_GATEWAY_OPERATOR, GATEWAY_APPLY_OP, isValidGatewayFingerprint, parseRemoteParticipant, runGatewayApply } from "./rooms-gateway-cli.ts";
 import { loadConfig } from "./config.ts";
 import { spawnBrokerIfNeeded } from "./broker/spawn.ts";
 import {
@@ -65,6 +66,9 @@ export const CLI_USAGE = `usage: gentle-intercom <list|send|ask> [--to <name|ses
                              grant <room> --participant <p> --level <l> | revoke <room> --participant <p>
                              links <room> [--outgoing] | link <room> --source-room <from> --level <l> [--kinds a,b] [--topics x,y] | unlink <room> --source-room <from>
                              outbox [<room>] | flush [<room>]
+                             gateway-apply --remote-participant <id>@fed:<fp8> [--name <gateway>]
+                                [--envelope-file <path>]  (default: stdin)
+                                stdout JSON: {ok, result, replicates} or {ok:false, code, error}
                         --name is valid on every room op (default "human")
                         post/propose/decide accept [--via-device <d>] [--via-label <l>] (entry attribution)
                         and --attachments-file <json array of Attachment> (local rooms only)
@@ -132,6 +136,14 @@ export interface CliOptions {
   outgoing: boolean;
   /** `room post|propose|decide`: JSON file with an Attachment[] to store on the entry. */
   attachmentsFile: string | null;
+  /** `room gateway-apply`: the remote member's session id from the signed prefix. */
+  fromSession: string | null;
+  /** `room gateway-apply`: the remote member's fingerprint prefix from the signed prefix. */
+  fingerprint: string | null;
+  /** `room gateway-apply`: `<sessionId>@fed:<fp8>` shorthand for --from-session + --fingerprint. */
+  remoteParticipant: string | null;
+  /** `room gateway-apply`: read the envelope JSON from this file instead of stdin. */
+  envelopeFile: string | null;
   /** `inbox`: how long to stay connected waiting for the broker's mailbox flush. */
   waitMs: number;
   /** `tail`: stop after this many seconds; null runs until a stop signal. */
@@ -158,6 +170,10 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     waitMsExplicit: false,
     outgoing: false,
     attachmentsFile: null,
+    fromSession: null,
+    fingerprint: null,
+    remoteParticipant: null,
+    envelopeFile: null,
     waitMs: 500,
     seconds: null,
     id: null,
@@ -221,12 +237,12 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   let restArgs: readonly string[] = rest;
   if (command === "room") {
     const roomOp = rest[0];
-    if (typeof roomOp !== "string" || !["list", "join", "leave", "post", "propose", "decide", "read", "grant", "revoke", "acl", "link", "unlink", "links", "outbox", "flush"].includes(roomOp)) {
-      throw new CliUsageError(`room needs an op: list|join|leave|post|propose|decide|read|grant|revoke|acl|link|unlink|links|outbox|flush\n${CLI_USAGE}`);
+    if (typeof roomOp !== "string" || !["list", "join", "leave", "post", "propose", "decide", "read", "grant", "revoke", "acl", "link", "unlink", "links", "outbox", "flush", GATEWAY_APPLY_OP].includes(roomOp)) {
+      throw new CliUsageError(`room needs an op: list|join|leave|post|propose|decide|read|grant|revoke|acl|link|unlink|links|outbox|flush|${GATEWAY_APPLY_OP}\n${CLI_USAGE}`);
     }
     opts.roomOp = roomOp;
     let index = 1;
-    if (roomOp !== "list" && roomOp !== "outbox" && roomOp !== "flush") {
+    if (roomOp !== "list" && roomOp !== "outbox" && roomOp !== "flush" && roomOp !== GATEWAY_APPLY_OP) {
       const roomName = rest[index];
       if (typeof roomName !== "string" || roomName.startsWith("--")) {
         throw new CliUsageError(`room ${roomOp} needs a room name\n${CLI_USAGE}`);
@@ -284,6 +300,14 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       opts.as = value;
     } else if (arg === "--attachments-file") {
       opts.attachmentsFile = value;
+    } else if (arg === "--from-session") {
+      opts.fromSession = value;
+    } else if (arg === "--fingerprint") {
+      opts.fingerprint = value;
+    } else if (arg === "--remote-participant") {
+      opts.remoteParticipant = value;
+    } else if (arg === "--envelope-file") {
+      opts.envelopeFile = value;
     } else if (arg === "--seconds") {
       const parsed = Number(value);
       if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(parsed)) {
@@ -347,7 +371,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       // broker: --name wins, then GENTLE_INTERCOM_OPERATOR_NAME, then "human".
       if (!nameExplicit) {
         const fromEnv = (process.env[OPERATOR_NAME_ENV] ?? "").trim();
-        opts.name = fromEnv || DEFAULT_OPERATOR_NAME;
+        // gateway-apply runs as the daemon's gateway operator session, not as the human.
+        opts.name = fromEnv || (opts.command === "room" && opts.roomOp === GATEWAY_APPLY_OP ? DEFAULT_GATEWAY_OPERATOR : DEFAULT_OPERATOR_NAME);
       }
       if (!OPERATOR_NAME_RE.test(opts.name)) {
         throw new CliUsageError(
@@ -375,6 +400,31 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       if ((roomOp === "link" || roomOp === "unlink") && !opts.sourceRoom) throw new CliUsageError(`room ${roomOp} needs --source-room\n${CLI_USAGE}`);
       if (roomOp === "link" && !opts.level) throw new CliUsageError(`room link needs --level\n${CLI_USAGE}`);
       const federatedOps = ["list", "join", "leave", "read", "post", "propose", "decide", "acl", "grant", "revoke", "links", "link", "unlink"];
+      if (roomOp === GATEWAY_APPLY_OP) {
+        if (opts.remoteParticipant !== null) {
+          if (opts.fromSession !== null || opts.fingerprint !== null) {
+            throw new CliUsageError(`room gateway-apply takes either --remote-participant or --from-session/--fingerprint, not both\n${CLI_USAGE}`);
+          }
+          const parsedRemote = parseRemoteParticipant(opts.remoteParticipant);
+          if (!parsedRemote) {
+            throw new CliUsageError(`invalid --remote-participant: ${opts.remoteParticipant}; expected <sessionId>@fed:<8-64 hex>\n${CLI_USAGE}`);
+          }
+          opts.fromSession = parsedRemote.fromSession;
+          opts.fingerprint = parsedRemote.fingerprint;
+        } else {
+          if (!opts.fromSession || !isSafeFederatedSessionId(opts.fromSession)) {
+            throw new CliUsageError(`room gateway-apply needs --remote-participant <id>@fed:<fp8> (or --from-session <1-64 of letters, digits, - or _>)\n${CLI_USAGE}`);
+          }
+          if (!opts.fingerprint || !isValidGatewayFingerprint(opts.fingerprint)) {
+            throw new CliUsageError(`room gateway-apply needs --fingerprint <8-64 hex>\n${CLI_USAGE}`);
+          }
+        }
+      } else if (opts.fromSession !== null || opts.fingerprint !== null || opts.remoteParticipant !== null) {
+        throw new CliUsageError(`--from-session, --fingerprint and --remote-participant are only valid for room gateway-apply\n${CLI_USAGE}`);
+      }
+      if (opts.envelopeFile !== null && roomOp !== GATEWAY_APPLY_OP) {
+        throw new CliUsageError(`--envelope-file is only valid for room gateway-apply\n${CLI_USAGE}`);
+      }
       if (opts.outgoing && roomOp !== "links") {
         throw new CliUsageError(`--outgoing is only valid for room links\n${CLI_USAGE}`);
       }
@@ -614,8 +664,9 @@ function formatFederatedRoster(roster: FederatedRoster): string[] {
 export async function runCli(argv: readonly string[], deps: CliDeps): Promise<number> {
   const out = deps.out ?? process.stdout;
   const err = deps.err ?? process.stderr;
+  const jsonOutput = argv.includes("--json") || (argv[0] === "room" && argv[1] === GATEWAY_APPLY_OP);
   const reportFailure = (message: string, code = 1, reason?: string, failureCode?: string): number => {
-    if (argv.includes("--json")) {
+    if (jsonOutput) {
       out.write(`${JSON.stringify({ ok: false, ...(failureCode ? { code: failureCode } : {}), error: message, ...(reason ? { reason } : {}) })}\n`);
     } else {
       err.write(`${message}\n`);
@@ -731,6 +782,20 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
       const roomOp = opts.roomOp as string;
       const roomName = opts.room as string | null;
       const unsupported: RoomReply = { kind: "error", code: "E_ROOM_UNSUPPORTED", reason: "this client does not support rooms" };
+      if (roomOp === GATEWAY_APPLY_OP) {
+        return await runGatewayApply(
+          {
+            fromSession: opts.fromSession as string,
+            fingerprint: opts.fingerprint as string,
+            envelopeFile: opts.envelopeFile,
+          },
+          {
+            client: deps.client,
+            readStdin: deps.readStdin ?? readProcessStdin,
+          },
+          { out },
+        );
+      }
       if (opts.host !== null) {
         if (!deps.federatedSend || !deps.federatedInbox) {
           return reportFailure(

@@ -429,6 +429,13 @@ otra cosa es `E_ROOM_INVALID`. Los adjuntos válidos se guardan en la entrada y 
 en `room_read` y en la entrada del `room_ack`. El gateway rechaza entradas federadas con
 `attachments` con `E_ROOM_INVALID` (el sobre federado está limitado a 32 KiB).
 
+**Gateway del daemon (F5).** Un host sin sesión Pi puede actuar como gateway mediante
+`gentle-intercom room gateway-apply`: ejecuta las mismas ops del sobre v1 contra el broker
+local en nombre de la identidad verificada por el daemon, con las mismas reglas de
+ACL/niveles, `onBehalfOf`, rechazo de adjuntos y formas de resultado que el gateway de la
+extensión Pi. El daemon transporta los sobres (prompt firmado en su sesión virtual gateway)
+y devuelve los sobres `result` y `replicate` recibidos.
+
 
 **Fan-out y avisos.** Además de los miembros unidos (que reciben `room_entry` si anunciaron
 `rooms-v1`), el broker añade destinatarios derivados del log:

@@ -211,3 +211,37 @@ caracteres, `language` ≤ 64 caracteres, `sha256` 64 hex. Fichero/JSON/forma in
 salen con código 1 y `{ok:false, code:"E_ROOM_INVALID", error}` antes de enviar nada. Con
 `--host` sale con código 1 y `E_USAGE` ("attachments are not supported in federated rooms
 yet"). La entrada guardada lleva `attachments` en `room_read` y en el `entry` del ack JSON.
+
+### Helper de gateway del daemon: `room gateway-apply` (F5)
+
+Un daemon del host sin sesión Pi puede actuar como gateway de la sala ejecutando un sobre
+contra el broker local con el mismo parser, tabla de ops/niveles, `onBehalfOf` y rechazos
+que usa el gateway de la extensión Pi:
+
+```bash
+gentle-intercom room gateway-apply --remote-participant <sessionId>@fed:<fp8> \
+  --name <operador-gateway> [--envelope-file <ruta>]
+# entrada: un sobre de sala JSON por stdin (o --envelope-file); sin prefijo ni texto
+# --remote-participant es atajo de --from-session <id> --fingerprint <fp8>
+# --name por defecto: GENTLE_INTERCOM_OPERATOR_NAME o "companion"
+```
+
+`--name` es la sesión del broker que actúa como gateway; debe ser `admin` de la ACL de la
+sala, y la identidad remota es `<from-session>@fed:<fp8>` del prefijo verificado por el
+daemon. La salida por stdout es siempre un objeto JSON (no hace falta `--json`):
+
+- salida 0: `{"ok":true,"result":{gentleIntercomRoom:1,"kind":"result","room":...,"requestId":...,"ok":true|false,...},"replicates":[{"participant":"<id>@fed:<fp8>","envelope":{gentleIntercomRoom:1,"kind":"replicate","room":...,"entryResult":...}}]}`
+  — `result` es el sobre de resultado que se devuelve al solicitante (`ok:false` interno
+  con `code`/`reason` es un rechazo de sala, sigue siendo resultado); `replicates` lista a
+  los demás participantes federados de la ACL tras escribir una entrada, cada uno con su
+  sobre `replicate` listo (vacío si no aplica).
+- salida 1: `{"ok":false,"code":"...","error":"..."}` — nada que devolver. Códigos:
+  `E_NOT_ROOM_ENVELOPE` (la entrada no es un sobre de sala; va al inbox normal),
+  `E_ROOM_INVALID` (sobre malformado, no es `request`, o entrada ilegible), `E_USAGE`,
+  `E_ROOM_UNSUPPORTED` (broker sin salas), `E_CONNECTION`.
+
+La réplica y la respuesta son transporte del daemon: envía `result` a
+`<from-session>@fed:<fp8>` y cada `replicates[].envelope` a su `participant`, desde la
+sesión gateway. Las respuestas no entregadas van a la cola propia del daemon; el
+`rooms-outbox` de intercom es para peticiones salientes de un miembro, no para respuestas
+de gateway.

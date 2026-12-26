@@ -81,22 +81,22 @@ Cada sesión de pi que tiene `gentle-intercom` cargado y habilitado se conecta a
 
 ## Instalación
 
-**En npm y en el repositorio.** `gentle-intercom` está publicado en npm — última `0.21.2`, con
+**En npm y en el repositorio.** `gentle-intercom` está publicado en npm — última `0.21.3`, con
 procedencia (provenance) mediante trusted publishing — así que hay dos caminos, y una regla
 que evita que los dos envejezcan mal.
 
 **Dentro de un agente de gentle-shell** — la extensión y su skill, donde el shell las busca:
 
 ```bash
-gentle-shell install npm:gentle-intercom@0.21.2
+gentle-shell install npm:gentle-intercom@0.21.3
 ```
 
-`gentle-shell` reenvía `install` a `pi install`, así que `pi install npm:gentle-intercom@0.21.2`
+`gentle-shell` reenvía `install` a `pi install`, así que `pi install npm:gentle-intercom@0.21.3`
 es el mismo comando desde un Pi sin shell. Desde el repositorio, en cambio, fijando la
 etiqueta:
 
 ```bash
-gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.21.2
+gentle-shell install git:github.com/IAI-00-IAI/gentle-intercom@v0.21.3
 ```
 
 En cualquiera de los dos casos añade el paquete a `settings.json`; el skill llega como
@@ -105,10 +105,10 @@ En cualquiera de los dos casos añade el paquete a `settings.json`; el skill lle
 **En las dependencias de un proyecto** — para un árbol que lo incorpore:
 
 ```bash
-npm install gentle-intercom@0.21.2
+npm install gentle-intercom@0.21.3
 ```
 
-O desde el repositorio: `npm install github:IAI-00-IAI/gentle-intercom#v0.21.2`.
+O desde el repositorio: `npm install github:IAI-00-IAI/gentle-intercom#v0.21.3`.
 
 **Dos gramáticas, y no son intercambiables:** `git:host/ruta@ref` para el instalador de Pi,
 `host/ruta#ref` para npm a secas — y, al instalar desde el registro a través de Pi,
@@ -133,7 +133,7 @@ cada una en «lo último» y aun así no coincidir — y ninguna puede ver por q
 **Una versión escrita dentro de un documento caduca por diseño, y ésta caducó: decía `v0.20.0`
 cuando ya estaba la `v0.20.3`, y copiarla instalaba una build sin la dirección de vuelta, sin el
 skill que nombra `@fed:` y sin el `ask` asíncrono.** Las líneas de arriba están fijadas a
-`0.21.2`; antes de copiarlas, lee la actual con `npm view gentle-intercom version`. **Fija una
+`0.21.3`; antes de copiarlas, lee la actual con `npm view gentle-intercom version`. **Fija una
 etiqueta o una versión; una rama que se mueve es un paquete cuya versión no dice nada.**
 
 **Licencia: AGPL-3.0.** Es copyleft fuerte, y algunas organizaciones no pueden adoptar una
@@ -444,6 +444,7 @@ intercom({ action: "room", op: "grant", room: "design", participant: "worker", l
 - **Contrato JSON de la CLI para hosts/daemons** (formas de éxito/error, códigos de salida, identidad de operador, paginación, límites de federación): [`docs/rooms-cli-contract_es-ES.md`](docs/rooms-cli-contract_es-ES.md) ([inglés](docs/rooms-cli-contract.md)).
 - Las mismas operaciones desde MCP (`intercom_room`) y CLI (`gentle-intercom room …`, como la sesión operadora; `--name <operador>` se acepta en **cada** operación de sala y por defecto es `human`; `room links|link|unlink` con `--source-room`, `--kinds`, `--topics`).
 - **Las salas federadas van por una pasarela**: `room` con `--host <gatewaySessionId>@fed:<fp8>` (CLI y la herramienta `intercom` de Pi) envía la operación a una sesión pasarela que sea admin de la ACL de la sala; `--as <origen>` nombra la identidad remota (por defecto `companion`, o `GENTLE_INTERCOM_FEDERATED_ORIGIN`) y `--wait-ms <n>` acota la espera (por defecto 5000). `list`, `read`, `post`/`propose`/`decide`, `acl`/`grant`/`revoke` y `links`/`link`/`unlink` son aditivas dentro del protocolo v1; una pasarela inalcanzable responde `E_ROOM_TIMEOUT`/en cola y `room flush --host` envía el buzón de salida. Detalles: [`docs/rooms-cli-contract_es-ES.md`](docs/rooms-cli-contract_es-ES.md) y [`docs/protocol_es-ES.md`](docs/protocol_es-ES.md).
+- **Gateway del daemon sin sesión de Pi**: `gentle-intercom room gateway-apply --remote-participant <sessionId>@fed:<fp8> --name <operador-gateway> [--envelope-file <ruta>]` ejecuta un sobre de sala (JSON por stdin o fichero) contra el broker local con el mismo parser, tabla de op/nivel y `onBehalfOf` que el gateway de Pi, para que un daemon anfitrión sin Pi pueda hacer de gateway. Imprime un objeto JSON: si va bien `{ok: true, result, replicates}` (`result` y cada `replicates[].envelope` llevan `"gentleIntercomRoom": 1`), si falla `{ok: false, code, error}` con `E_NOT_ROOM_ENVELOPE`, `E_ROOM_INVALID`, `E_USAGE`, `E_ROOM_UNSUPPORTED` o `E_CONNECTION`.
 
 
 ### Tiempos de ask y liveness

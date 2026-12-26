@@ -212,3 +212,36 @@ required. Validation (same caps as the broker): at most 5 attachments, `content`
 `{ok:false, code:"E_ROOM_INVALID", error}` before anything is sent. With `--host` it exits 1
 with `E_USAGE` ("attachments are not supported in federated rooms yet"). The stored entry
 carries `attachments` in `room_read` and in the `entry` of the ack JSON.
+
+### Daemon gateway helper: `room gateway-apply` (F5)
+
+A host daemon without a Pi session can act as the room gateway by running one envelope
+through the local broker with the same parser, op/level table, `onBehalfOf` and refusals
+the Pi extension gateway uses:
+
+```bash
+gentle-intercom room gateway-apply --remote-participant <sessionId>@fed:<fp8> \
+  --name <gateway-operator> [--envelope-file <path>]
+# input: one room envelope JSON on stdin (or --envelope-file); no prefix, no text wrapper
+# --remote-participant is shorthand for --from-session <id> --fingerprint <fp8>
+# --name defaults to GENTLE_INTERCOM_OPERATOR_NAME or "companion"
+```
+
+`--name` is the broker session acting as gateway; it must be ACL `admin` of the room, and
+the remote participant identity is `<from-session>@fed:<fp8>` from the daemon-verified
+prefix. Output on stdout is always one JSON object (no `--json` needed):
+
+- exit 0: `{"ok":true,"result":{gentleIntercomRoom:1,"kind":"result","room":...,"requestId":...,"ok":true|false,...},"replicates":[{"participant":"<id>@fed:<fp8>","envelope":{gentleIntercomRoom:1,"kind":"replicate","room":...,"entryResult":...}}]}`
+  — `result` is the result envelope to send back to the requester (inner `ok:false` with
+  `code`/`reason` is a room refusal, still a result); `replicates` lists every other
+  federated ACL participant of a successfully written entry, each with its ready
+  `replicate` envelope (empty otherwise).
+- exit 1: `{"ok":false,"code":"...","error":"..."}` — nothing to send back. Codes:
+  `E_NOT_ROOM_ENVELOPE` (input is not a room envelope; deliver it to the normal inbox),
+  `E_ROOM_INVALID` (malformed envelope, not a `request`, or unreadable input),
+  `E_USAGE`, `E_ROOM_UNSUPPORTED` (broker without rooms), `E_CONNECTION`.
+
+Replication and the result reply are the daemon's transport: send `result` to
+`<from-session>@fed:<fp8>`, and each `replicates[].envelope` to its `participant`, from the
+gateway session. Undelivered replies belong to the daemon's own queue; the intercom
+`rooms-outbox` is for outgoing requests from a member, not for gateway responses.

@@ -312,3 +312,26 @@ test("two peers sending the same ask id are two questions, not one", () => {
   const keys = pending.map((entry) => entry.pendingKey).sort();
   assert.deepEqual(keys, ["aaaaaaaa:ask-1", "bbbbbbbb:ask-1"]);
 });
+
+test("replyTo resolves a federated ask by the correlation id the sender minted", () => {
+  const tracker = new ReplyTracker(1000);
+  const fromA = createSession("aaaa@fed:aaaaaaaa", "peer-a");
+  tracker.recordIncomingMessage(fromA, createMessage("aaaaaaaa:ask-1", "pregunta"), 0, { key: "aaaaaaaa:ask-1", correlationId: "ask-1" });
+
+  const target = tracker.resolveReplyTarget({ replyTo: "ask-1" }, 1);
+  assert.equal(target.message.id, "aaaaaaaa:ask-1");
+  assert.equal(target.correlationId, "ask-1");
+  assert.equal(target.from.id, "aaaa@fed:aaaaaaaa");
+});
+
+test("two peers with the same correlation id are disambiguated by to and rejected without it", () => {
+  const tracker = new ReplyTracker(1000);
+  const fromA = createSession("aaaa@fed:aaaaaaaa", "peer-a");
+  const fromB = createSession("bbbb@fed:bbbbbbbb", "peer-b");
+  for (const [from, prefix] of [[fromA, "aaaaaaaa"], [fromB, "bbbbbbbb"]] as const) {
+    tracker.recordIncomingMessage(from, createMessage(`${prefix}:ask-1`, prefix), 0, { key: `${prefix}:ask-1`, correlationId: "ask-1" });
+  }
+  assert.throws(() => tracker.resolveReplyTarget({ replyTo: "ask-1" }, 1), /Multiple pending asks match message ID "ask-1"/);
+  const narrowed = tracker.resolveReplyTarget({ replyTo: "ask-1", to: "bbbb@fed:bbbbbbbb" }, 1);
+  assert.equal(narrowed.message.id, "bbbbbbbb:ask-1");
+});

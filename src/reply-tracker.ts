@@ -118,7 +118,22 @@ export class ReplyTracker {
     this.pruneExpired(now);
 
     if (options.replyTo) {
-      const target = this.pendingAsks.get(options.replyTo);
+      // A federated ask is stored under (fingerprint, ask) so two peers can mint the same
+      // id, while the asker only knows its own id (`ask=`). Match the stored key first and
+      // then the correlation id, which is what the sender can actually cite.
+      let target = this.pendingAsks.get(options.replyTo);
+      if (!target) {
+        const matches = Array.from(this.pendingAsks.values()).filter((context) => context.correlationId === options.replyTo);
+        if (matches.length > 1) {
+          const narrowed = options.to ? matches.filter((context) => matchesPendingSender(context, options.to!)) : matches;
+          if (narrowed.length !== 1) {
+            throw new Error(`Multiple pending asks match message ID "${options.replyTo}" — specify \`to\`.`);
+          }
+          target = narrowed[0];
+        } else {
+          target = matches[0];
+        }
+      }
       if (!target) {
         throw new Error(`No pending ask with message ID "${options.replyTo}". ${FIND_ASK_HINT}`);
       }

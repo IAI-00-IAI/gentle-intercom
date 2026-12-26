@@ -6,6 +6,7 @@ import { Text } from "@earendil-works/pi-tui";
 import { IntercomClient, IntercomSessionHeldError, type SendResult } from "./broker/client.ts";
 import { spawnBrokerIfNeeded } from "./broker/spawn.ts";
 import { getIntercomDirPath } from "./broker/paths.ts";
+import { COMMANDS } from "./commands.ts";
 import { decideWake } from "./broker/wake.ts";
 import { levelFor } from "./broker/peer-levels.ts";
 import { appendFileSync, statSync } from "node:fs";
@@ -1035,6 +1036,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
             `normal message, not as the reply to this ask.`,
           ));
       }, waitMs);
+      // A pending ask wait must not keep the host process alive on its own; the session's
+      // own handles do. Without this a stuck waiter held a test process for the full ask timeout.
+      timeout.unref?.();
       const cleanup = () => {
         clearTimeout(timeout);
         signal?.removeEventListener("abort", onAbort);
@@ -2114,6 +2118,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         // ensureConnected("background") already queued the next retry.
       });
     }, getReconnectDelayMs());
+    reconnectTimer.unref?.();
   }
   function reportSessionHeld(ctx: ExtensionContext, generation: number, error: IntercomSessionHeldError): void {
     if (sessionHeldBlocked || !getLiveContext(ctx, generation)) return;
@@ -2709,6 +2714,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         scheduleReconnect();
       });
     }, 0);
+    startupConnectTimer.unref?.();
   }
   function emitResultDelivery(requestId: string | undefined, delivered: boolean, error?: unknown): void {
     if (!requestId) return;
@@ -3652,10 +3658,21 @@ Usage:
             // BEFORE the send is deliberate -- a fast answer must not arrive before the wait exists.
             const federatedAsk = parseFederatedTarget(to);
             if (!federatedAsk) {
-              return {
-                content: [{ type: "text", text: `"${to}" is not a federated address: <sessionId>@fed:<fingerprint>` }],
-                details: { error: true },
-              };
+              // A target with "@" that is not federated is a cross-machine (SSH) target:
+              // asks do not travel that way, so say so and point at send. Anything else
+              // is a malformed federated address and gets that refusal.
+              try {
+                parseCrossMachineTarget(to);
+                return {
+                  content: [{ type: "text", text: `Cross-machine ask is not supported. Use send to ${to}; the peer's answer arrives as a new message.` }],
+                  details: { error: true },
+                };
+              } catch {
+                return {
+                  content: [{ type: "text", text: `"${to}" is not a federated address: <sessionId>@fed:<fingerprint>` }],
+                  details: { error: true },
+                };
+              }
             }
             const askId = `fed-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
             federatedAsks.register({ id: askId, to, sentAt: Date.now() });
@@ -4289,7 +4306,7 @@ Usage:
         const currentAlias = pi.getSessionName()?.trim();
         notifyCommand(
           liveContext,
-          alias ? "The alias menu requires an interactive UI; use /gi-alias <name>." : currentAlias ? `Session alias: ${currentAlias}` : "No session alias set. Use /gi-alias <name>.",
+          alias ? `The alias menu requires an interactive UI; use /${COMMANDS.alias} <name>.` : currentAlias ? `Session alias: ${currentAlias}` : `No session alias set. Use /${COMMANDS.alias} <name>.`,
           alias ? "warning" : "info",
           commandGeneration,
         );
@@ -4378,7 +4395,7 @@ Usage:
     const liveContext = getLiveContext(ctx, commandGeneration);
     if (!liveContext) return;
     if (!liveContext.hasUI || (liveContext as ExtensionContext & { mode?: string }).mode !== "tui") {
-      notifyCommand(liveContext, "/gi-handover requires the interactive terminal UI; use the intercom tool's handover action instead.", "error", commandGeneration);
+      notifyCommand(liveContext, `/${COMMANDS.handover} requires the interactive terminal UI; use the intercom tool's handover action instead.`, "error", commandGeneration);
       return;
     }
     const input = args.trim();
@@ -4600,33 +4617,33 @@ Usage:
     ).catch(() => undefined);
   }
 
-  pi.registerCommand("gi-rooms", {
+  pi.registerCommand(COMMANDS.rooms, {
     description: "Open the rooms overlay (list rooms, read the log, post, propose, decide)",
     handler: async (_args, ctx) => openRoomsOverlay(ctx),
   });
 
-  pi.registerCommand("gi-intercom", {
+  pi.registerCommand(COMMANDS.intercom, {
     description: "Open session intercom overlay",
     handler: async (_args, ctx) => openIntercomOverlay(ctx),
   });
 
-  pi.registerCommand("gi-intercom-id", {
+  pi.registerCommand(COMMANDS.id, {
     description: "Insert a stable pi-intercom handoff snippet for this session into the editor",
     handler: async (_args, ctx) => insertIntercomId(ctx),
   });
 
-  pi.registerCommand("gi-intercom-pool", {
-    description: "Show or switch this session's intercom pool (usage: /gi-intercom-pool, /gi-intercom-pool <name>, or /gi-intercom-pool default)",
+  pi.registerCommand(COMMANDS.pool, {
+    description: `Show or switch this session's intercom pool (usage: /${COMMANDS.pool}, /${COMMANDS.pool} <name>, or /${COMMANDS.pool} default)`, 
     handler: async (args, ctx) => runIntercomPoolCommand(args, ctx),
   });
 
-  pi.registerCommand("gi-alias", {
-    description: "Set the current session alias (usage: /gi-alias <name> or /gi-alias menu)",
+  pi.registerCommand(COMMANDS.alias, {
+    description: `Set the current session alias (usage: /${COMMANDS.alias} <name> or /${COMMANDS.alias} menu)`, 
     handler: async (args, ctx) => setIntercomAlias(args, ctx),
   });
 
-  pi.registerCommand("gi-handover", {
-    description: "Summarize this session and hand it over to another session (usage: /gi-handover to pick a session, or /gi-handover <target or project path> [next task])",
+  pi.registerCommand(COMMANDS.handover, {
+    description: `Summarize this session and hand it over to another session (usage: /${COMMANDS.handover} to pick a session, or /${COMMANDS.handover} <target or project path> [next task])`, 
     handler: async (args, ctx) => runHandoverCommand(args, ctx),
   });
 

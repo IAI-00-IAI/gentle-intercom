@@ -1775,7 +1775,12 @@ test("broker disconnects a connection that exceeds the local rate limit", { conc
 
   try {
     raw.socket.on("error", () => undefined);
-    const closed = once(raw.socket, "close");
+    // The broker destroys the socket after the rate-limit error frame; whether the
+    // client sees ECONNRESET (RST) or just close (FIN) depends on write timing, and
+    // events.once(socket, "close") rejects on the error event. Wait for close itself.
+    const closed = new Promise<void>((resolve) => {
+      raw.socket.once("close", () => resolve());
+    });
     for (let i = 0; i < 300; i += 1) {
       raw.writeMessage(raw.socket, { type: "list", requestId: `flood-${i}` });
     }
@@ -4337,7 +4342,9 @@ test("steered inbound messages are not reinjected after shutdown", { concurrency
   });
 });
 
-test("busy non-interactive sessions auto-reply to top-level asks without aborting", { concurrency: false }, async () => {
+test("busy non-interactive sessions refuse a top-level ask at the source without aborting", { concurrency: false }, async () => {
+  // The broker refuses asks to a busy session (E_TARGET_BUSY) before delivery, so the
+  // question never reaches the non-interactive worker and it is never aborted.
   const { default: piIntercomExtension } = await import("./index.ts");
   const { planner, cleanup } = await setupClients();
   let abortCount = 0;
@@ -4354,20 +4361,17 @@ test("busy non-interactive sessions auto-reply to top-level asks without abortin
     const target = await waitForSessionByName(planner, "pipe-worker");
     await harness.emitLifecycle("agent_start");
 
-    const askId = "pipe-mode-ask";
-    const replyPromise = waitForReply(planner, askId, 1000);
     const delivered = await planner.send(target.id, {
-      messageId: askId,
+      messageId: "pipe-mode-ask",
       text: "Can you respond while busy?",
       expectsReply: true,
     });
-    assert.equal(delivered.delivered, true);
-
-    const reply = await replyPromise;
-    assert.equal(reply.message.replyTo, askId);
-    assert.match(reply.message.content.text, /non-interactive|cannot respond/i);
+    assert.equal(delivered.delivered, false);
+    assert.equal(delivered.code, "E_TARGET_BUSY");
+    assert.match(delivered.reason ?? "", /is busy/);
+    await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(abortCount, 0);
-
+    assert.equal(harness.sentMessages.length, 0);
   } finally {
     await harness.emitLifecycle("session_shutdown");
     await cleanup();
@@ -5057,6 +5061,12 @@ test("an ask that outlives the soft wait is deferred, stays answerable, and tell
 test("a deferred ask frees the pair: reverse ask allowed and the reply still closes it", { concurrency: false }, async () => {
   const { planner, orchestrator, cleanup } = await setupClients();
   try {
+    // Collect every message instead of taking the next one: the reverse ask's own
+    // message also arrives at planner, and under load it can win the race against the
+    // late reply. The assertion is about the reply, so wait for that message by id.
+    const receivedMessages: Message[] = [];
+    planner.on("message", (_from: SessionInfo, message: Message) => receivedMessages.push(message));
+
     const asked = await planner.send("orchestrator", { messageId: "defer-edge-1", text: "question?", expectsReply: true });
     assert.equal(asked.delivered, true);
     const refusedReverse = await orchestrator.send("planner", { messageId: "reverse-blocked", text: "back?", expectsReply: true });
@@ -5069,10 +5079,9 @@ test("a deferred ask frees the pair: reverse ask allowed and the reply still clo
     const reverse = await orchestrator.send("planner", { messageId: "reverse-allowed", text: "back?", expectsReply: true });
     assert.equal(reverse.delivered, true);
 
-    const lateReply = once(planner, "message") as Promise<[SessionInfo, Message]>;
     const replied = await orchestrator.send("planner", { messageId: "late-reply-1", replyTo: "defer-edge-1", text: "the answer" });
     assert.equal(replied.delivered, true);
-    const [, received] = await lateReply;
+    const received = await waitForReplyMessage(receivedMessages, replied.id);
     assert.equal(received.replyTo, "defer-edge-1");
     assert.equal(received.lateReplyTo, undefined, "a deferred ask is still open, so its reply is not a late reply");
   } finally {
@@ -5317,7 +5326,9 @@ test("file attachments pinned on send are tagged when they changed on disk befor
   const { default: piIntercomExtension } = await import("./index.ts");
   const sender = createExtensionHarness("pin-sender", { sessionId: "pin-sender-session" });
   const receiver = createExtensionHarness("pin-receiver", { sessionId: "pin-receiver-session" });
-  const dir = mkdtempSync(path.join(tmpdir(), "pi-intercom-pin-"));
+  // The freshness pin only hashes files inside the sender workspace (isPinnablePath), so the
+  // fixture lives under the repository root instead of the system temp dir.
+  const dir = mkdtempSync(path.join(repoDir, ".pi-intercom-pin-"));
   const files = { kept: path.join(dir, "kept.txt"), edited: path.join(dir, "edited.txt"), removed: path.join(dir, "removed.txt") };
   for (const file of Object.values(files)) writeFileSync(file, "original");
 

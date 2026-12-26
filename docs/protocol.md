@@ -420,6 +420,13 @@ anything else is `E_ROOM_INVALID`. Valid attachments are stored on the entry and
 by `room_read` and in the `room_ack` entry. Federated entries with `attachments` are
 refused by the gateway with `E_ROOM_INVALID` (the federated envelope is capped at 32 KiB).
 
+**Daemon gateway (F5).** A host without a Pi session can act as the gateway through
+`gentle-intercom room gateway-apply`: it executes the same envelope v1 ops against the
+local broker on behalf of the daemon-verified identity, with the same ACL/level rules,
+`onBehalfOf` posts, attachment refusal and result shapes as the Pi extension gateway.
+The daemon transports the envelopes (signed prompt on its virtual gateway session) and
+sends back the returned `result` and `replicate` envelopes.
+
 
 **Fan-out and notices.** Besides the joined members (who receive `room_entry` if they
 advertised `rooms-v1`), the broker adds recipients derived from the log:

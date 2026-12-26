@@ -39,10 +39,18 @@ broker/capabilities.ts:54  readCapabilities(raw): unknown -> Capability[] | unde
 broker/capabilities.ts:68  negotiate(capability, ours, theirs): { available, reason? }
 ```
 
+**Retired (2026-12-25, after `92748ce`):** `broker/capabilities.ts` and the dead
+`peerCapabilitiesFor` / `peerCapabilities` map in `spawn.ts` were removed. `negotiate()`
+and `readCapabilities()` had no consumer — the live negotiation is the broker's `features`
+list with `supportsFeature()` (`src/types.ts`, `src/broker/client.ts:140`), which already
+gates rooms, ask-defer, room-via, outgoing links and the extension bus. The wire
+`capabilities` field in `health_ok` stays; its reader was the retired one. Removing the
+module also removed the duplicated `INTERCOM_PROTOCOL_VERSION`.
+
 `isBrokerHealthOkMessage` (`broker/spawn.ts:83-92`) checks `protocol` and
 `typeof response.version === "number"` - no longer equality, since `200644f`. A future
 numeric version can say hello; what the pair may do is negotiated separately.
-`spawn.ts:292-295` remembers the peer's list in `peerCapabilitiesFor` (`:261`).
+(`spawn.ts` used to remember the peer's list for `peerCapabilitiesFor`; both were removed with `capabilities.ts`.)
 
 **The wake decision** lives in `broker/wake.ts`. `decideWake` (`:79`) takes the
 receiver's knowledge and answers one question: may this message interrupt?
@@ -99,14 +107,14 @@ not a list.
 `broker/paths.ts:10`, pinned by `capabilities.test.ts:38` and `negotiation.test.ts:139`.
 What N3 protects is that **we announce 1**, so a node predating capabilities still
 talks to us; it does not mean refusing a future peer's numeric version - the reader
-accepts it by design. *(Open: the constant is defined twice, `capabilities.ts:19` and
-`paths.ts:10`; both are 1 today. A single source is pending.)*
+accepts it by design. *Resolved: the duplicate `capabilities.ts` constant was removed with the module; `paths.ts:10` is the single source.*
 
-**N4. A capability is used only when both sides announce it**, and the refusal names
-whose silence it was (`broker/capabilities.ts:31-38`). **Implemented in `negotiate()`
-and tested (`capabilities.test.ts`, `negotiation.test.ts`), but no consumer calls it
-yet**: `peerCapabilitiesFor` has no caller and the wake decision does not consult
-capabilities. That is a recorded gap, not a behaviour.
+**N4. A capability is used only when both sides announce it.** The live form is the
+broker's `features` list (announced at register, `src/broker/broker.ts:731`) and the
+client's `supportsFeature()` (`src/broker/client.ts:140`), which gates rooms, ask-defer,
+room-via, outgoing links and the extension bus. The separate `negotiate()` path was
+retired as dead code (2026-12-25); the wake decision never consulted capabilities — it
+uses `peerLevels`.
 
 **W1. Three gates, ANDed, each denying by default.** The table above.
 `wake = origin && destination && session`. The first denial decides, and it is named.
@@ -139,9 +147,10 @@ why, in the words of N4.
 
 ## Tests that pin this
 
-- `broker/negotiation.test.ts` - 18 cases: the wire JSON of two vintages, the real
-  reader, and the real `negotiate`/`readCapabilities`.
-- `broker/capabilities.test.ts` - negotiation, the reader, `INTERCOM_PROTOCOL_VERSION === 1`.
+- `broker/spawn.test.ts` - the wire acceptance: a `health_ok` with no `capabilities`
+  field is still a peer, a newer numeric version is not refused by equality, and the
+  protocol marker and request id are still required. (The retired `negotiation.test.ts`
+  and `capabilities.test.ts` are gone with `capabilities.ts`.)
 - `broker/wake.test.ts` - the three gates, their order, their naming.
 - `intercom.integration.test.ts` - `a busy interactive session refuses an ask at the
   source and takes a plain message` (E_TARGET_BUSY, 2026-12-11), plus the

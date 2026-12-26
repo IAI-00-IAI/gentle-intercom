@@ -39,10 +39,18 @@ broker/capabilities.ts:54  readCapabilities(raw): unknown -> Capability[] | unde
 broker/capabilities.ts:68  negotiate(capability, ours, theirs): { available, reason? }
 ```
 
+**Retirado (2026-12-25, tras `92748ce`):** se eliminaron `broker/capabilities.ts` y el
+`peerCapabilitiesFor` / mapa `peerCapabilities` muerto de `spawn.ts`. `negotiate()` y
+`readCapabilities()` no tenían consumidor — la negociación viva es la lista `features`
+del broker con `supportsFeature()` (`src/types.ts`, `src/broker/client.ts:140`), que ya
+condiciona rooms, ask-defer, room-via, enlaces salientes y el bus de extensiones. El
+campo `capabilities` del cable en `health_ok` se queda; su lector era el retirado. Al
+borrar el módulo se eliminó también el `INTERCOM_PROTOCOL_VERSION` duplicado.
+
 `isBrokerHealthOkMessage` (`broker/spawn.ts:83-92`) comprueba `protocol` y
 `typeof response.version === "number"` — ya no igualdad, desde `200644f`. Una versión
 numérica futura puede decir hola; lo que el par puede hacer se negocia aparte.
-`spawn.ts:292-295` recuerda la lista del par en `peerCapabilitiesFor` (`:261`).
+(`spawn.ts` guardaba la lista del par para `peerCapabilitiesFor`; ambos se eliminaron con `capabilities.ts`.)
 
 **La decisión de wake** vive en `broker/wake.ts`. `decideWake` (`:79`) toma el
 conocimiento del receptor y responde una pregunta: ¿puede este mensaje interrumpir?
@@ -101,15 +109,14 @@ una lista inutilizable no es una lista.
 `broker/paths.ts:10`, fijada por `capabilities.test.ts:38` y `negotiation.test.ts:139`.
 Lo que protege N3 es que **nosotros anunciamos 1**, para que un nodo anterior a las
 capacidades siga hablando con nosotros; no significa rechazar la versión numérica de un
-par futuro — el lector la acepta por diseño. *(Abierto: la constante está definida dos
-veces, `capabilities.ts:19` y `paths.ts:10`; ambas valen 1 hoy. Queda pendiente una
-fuente única.)*
+par futuro — el lector la acepta por diseño. *Resuelto: la constante duplicada de `capabilities.ts` se eliminó con el módulo; `paths.ts:10` es la fuente única.*
 
-**N4. Una capacidad se usa solo cuando ambos lados la anuncian**, y la negativa nombra
-de quién fue el silencio (`broker/capabilities.ts:31-38`). **Implementado en `negotiate()`
-y probado (`capabilities.test.ts`, `negotiation.test.ts`), pero todavía ningún consumidor
-lo llama**: `peerCapabilitiesFor` no tiene llamador y la decisión de wake no consulta
-capacidades. Es un hueco registrado, no un comportamiento.
+**N4. Una capacidad se usa solo cuando ambos lados la anuncian.** La forma viva es la
+lista `features` del broker (anunciada al registrar, `src/broker/broker.ts:731`) y el
+`supportsFeature()` del cliente (`src/broker/client.ts:140`), que condiciona rooms,
+ask-defer, room-via, enlaces salientes y el bus de extensiones. La vía separada de
+`negotiate()` se retiró como código muerto (2026-12-25); la decisión de wake nunca
+consultó capacidades — usa `peerLevels`.
 
 **W1. Tres compuertas, AND, cada una denegando por defecto.** La tabla de arriba.
 `wake = origin && destination && session`. La primera denegación decide y se nombra.
@@ -144,9 +151,10 @@ las palabras de N4.
 
 ## Tests que fijan esto
 
-- `broker/negotiation.test.ts` — 18 casos: el JSON del cable de dos cosechas, el lector
-  real y el `negotiate`/`readCapabilities` reales.
-- `broker/capabilities.test.ts` — negociación, el lector, `INTERCOM_PROTOCOL_VERSION === 1`.
+- `broker/spawn.test.ts` — la aceptación en el cable: un `health_ok` sin campo
+  `capabilities` sigue siendo un par, una versión numérica futura no se rechaza por
+  igualdad, y el marcador de protocolo y el request id siguen siendo obligatorios.
+  (`negotiation.test.ts` y `capabilities.test.ts` se retiraron con `capabilities.ts`.)
 - `broker/wake.test.ts` — las tres compuertas, su orden, su nombrado.
 - `intercom.integration.test.ts` — `a busy interactive session refuses an ask at the
   source and takes a plain message` (E_TARGET_BUSY, 2026-12-11), más los casos de
