@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 
 import { claimsFederated, classifyFederatedArrival, parseFederatedPrefix } from "./federated-inbound.ts";
 
-// The format under test is the one documented in odd/plans/intercom-canal-federado.md and
-// requested from the companion side. These tests prove the parser agrees with that document.
+// The format under test is the one documented in docs/protocol.md and requested from the
+// companion side. These tests prove the parser agrees with that contract.
 // They do not prove the companion emits it: that is a contract test on the other repository,
 // and a real message from PC to HP is the end-to-end one. Three tests, three claims.
 

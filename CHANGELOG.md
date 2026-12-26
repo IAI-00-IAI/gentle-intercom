@@ -10,7 +10,7 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 - `room gateway-apply --remote-participant <id>@fed:<fp8> --name <gateway-operator> [--envelope-file <path>]`: lets a host daemon without a Pi session act as the federated room gateway — one room envelope (JSON on stdin or file) through the local broker with the same parser, op/level table and `onBehalfOf`, printing `{ok:true, result, replicates}` (`gentleIntercomRoom: 1`) or `{ok:false, code, error}` (`E_NOT_ROOM_ENVELOPE`, `E_ROOM_INVALID`, `E_USAGE`, `E_ROOM_UNSUPPORTED`, `E_CONNECTION`).
 - Retired the unconsumed `negotiate()` / `peerCapabilitiesFor()` path (`capabilities.ts`); the live negotiation is the broker `features` list with `supportsFeature()`. `docs/negotiation-and-wake{,_es-ES}.md` updated.
 - `COMMANDS` is the single source of the `gi-*` command names (`src/commands.ts`), with a test.
-- Suite health: flaky deferred-ask, previous failures and the `intercom.integration` hang fixed (recorded in `odd/tasks/suite-health.md`).
+- Suite health: flaky deferred-ask, previous failures and the `intercom.integration` hang fixed.
 
 ## [0.21.2] - 2026-12-25
 
